@@ -21,7 +21,7 @@ namespace SwarmRogue
         {
             var go = Prims.Make(PrimitiveType.Capsule, def.Name, def.Color, parent);
             go.transform.localScale = Vector3.one * def.Scale;
-            go.transform.position = new Vector3(position.x, def.Scale, position.z);
+            go.transform.position = WorldTerrain.OnGround(position, def.Scale);
             var e = go.AddComponent<Enemy>();
             e.Def = def;
             e.Hp = def.Hp;
@@ -38,7 +38,7 @@ namespace SwarmRogue
             punch = 1f;
             if (Hp <= 0f)
             {
-                GameManager.I.OnEnemyKilled(this);
+                if (GameManager.I != null) GameManager.I.OnEnemyKilled(this);
                 Destroy(gameObject);
                 gameObject.SetActive(false); // drop out of the list right away
             }

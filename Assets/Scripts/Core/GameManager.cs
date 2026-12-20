@@ -43,9 +43,8 @@ namespace SwarmRogue
 
         void BuildWorld()
         {
-            // Ground: 300 x 300 units.
-            var ground = Prims.Make(PrimitiveType.Plane, "Ground", new Color(0.24f, 0.3f, 0.2f));
-            ground.transform.localScale = new Vector3(30f, 1f, 30f);
+            // Ground: 300 x 300 units of rolling hills.
+            WorldTerrain.Build();
 
             // Scattered rocks so you can feel yourself moving.
             var rocks = new GameObject("Rocks").transform;
@@ -57,7 +56,8 @@ namespace SwarmRogue
                 var rock = Prims.Make(PrimitiveType.Cube, "Rock", rockColor, rocks);
                 float s = 0.4f + (float)rng.NextDouble() * 1.2f;
                 rock.transform.localScale = new Vector3(s, s * 0.6f, s);
-                rock.transform.position = new Vector3((float)rng.NextDouble() * 280f - 140f, s * 0.3f, (float)rng.NextDouble() * 280f - 140f);
+                var rp = new Vector3((float)rng.NextDouble() * 280f - 140f, 0f, (float)rng.NextDouble() * 280f - 140f);
+                rock.transform.position = WorldTerrain.OnGround(rp, s * 0.2f);
                 rock.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
             }
 
@@ -72,7 +72,7 @@ namespace SwarmRogue
 
             // Player: a blue capsule (the wizard) with a small "nose" showing which way it faces.
             var p = Prims.Make(PrimitiveType.Capsule, "Player", new Color(0.3f, 0.5f, 1f));
-            p.transform.position = new Vector3(0f, 1f, 0f);
+            p.transform.position = WorldTerrain.OnGround(Vector3.zero, 1f);
             var nose = Prims.Make(PrimitiveType.Cube, "Nose", new Color(0.9f, 0.9f, 1f), p.transform);
             nose.transform.localPosition = new Vector3(0f, 0.4f, 0.5f);
             nose.transform.localScale = new Vector3(0.25f, 0.25f, 0.3f);

@@ -28,6 +28,38 @@ namespace SwarmRogue
 #endif
         }
 
+        /// <summary>Camera look this frame in degrees (mouse, or right stick on a gamepad). x = yaw, y = pitch.</summary>
+        public static Vector2 Look(float mouseSensitivity, float stickDegreesPerSecond)
+        {
+#if ENABLE_INPUT_SYSTEM
+            Vector2 v = Vector2.zero;
+            if (Mouse.current != null) v += Mouse.current.delta.ReadValue() * mouseSensitivity;
+            var g = Gamepad.current;
+            if (g != null) v += g.rightStick.ReadValue() * stickDegreesPerSecond * Time.unscaledDeltaTime;
+            return v;
+#else
+            return new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")) * mouseSensitivity * 20f;
+#endif
+        }
+
+        public static bool EscapePressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame;
+#else
+            return Input.GetKeyDown(KeyCode.Escape);
+#endif
+        }
+
+        public static bool ClickPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
+#else
+            return Input.GetMouseButtonDown(0);
+#endif
+        }
+
         /// <summary>Returns 0, 1 or 2 when the player presses 1, 2 or 3 this frame, otherwise -1.</summary>
         public static int ChoicePressed()
         {

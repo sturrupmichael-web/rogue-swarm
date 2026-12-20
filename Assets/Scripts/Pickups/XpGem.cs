@@ -15,7 +15,7 @@ namespace SwarmRogue
         public static void Spawn(Vector3 at, int value)
         {
             var go = Prims.Make(PrimitiveType.Cube, "XpGem", value >= 3 ? BigColor : SmallColor);
-            go.transform.position = new Vector3(at.x, 0.35f, at.z);
+            go.transform.position = WorldTerrain.OnGround(at, 0.35f);
             go.transform.rotation = Quaternion.Euler(45f, 0f, 45f);
             go.transform.localScale = Vector3.one * (value >= 3 ? 0.4f : 0.28f);
             go.AddComponent<XpGem>().value = value;
@@ -37,7 +37,10 @@ namespace SwarmRogue
             if (magnet)
             {
                 speed += 30f * dt;
-                transform.position += to.normalized * Mathf.Min(speed * dt, d);
+                var pos = transform.position + to.normalized * Mathf.Min(speed * dt, d);
+                // Glide toward the player's height so gems don't sink into hills on the way.
+                pos.y = Mathf.Lerp(pos.y, p.transform.position.y, 1f - Mathf.Exp(-8f * dt));
+                transform.position = pos;
                 if (d < 0.6f)
                 {
                     gm.AddXp(value);

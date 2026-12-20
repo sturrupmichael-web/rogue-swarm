@@ -164,6 +164,7 @@ namespace SwarmRogue
                     }
                 }
                 p += push * 0.5f;
+                p.y = WorldTerrain.Height(p.x, p.z) + e.Def.Scale; // walk over the hills
 
                 var tr = e.transform;
                 var face = new Vector3(pp.x - p.x, 0f, pp.z - p.z);

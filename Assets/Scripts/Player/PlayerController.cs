@@ -2,10 +2,11 @@ using UnityEngine;
 
 namespace SwarmRogue
 {
-    /// <summary>WASD / arrow keys / left stick movement, HP and contact damage.</summary>
+    /// <summary>Arrow keys / WASD / left stick movement (camera-relative), HP and contact damage.</summary>
     public class PlayerController : MonoBehaviour
     {
         public float MoveSpeed = 6f;
+        public float TurnSpeed = 15f;            // how quickly the wizard turns to face where it walks
         public float MaxHp = 50f;
         public float Hp;
         public float PickupRadius = 2.5f;
@@ -19,13 +20,21 @@ namespace SwarmRogue
 
         void Update()
         {
+            // Arrow keys / WASD move relative to where the camera looks (mouse aims the camera).
             var m = GameInput.Move();
-            var dir = new Vector3(m.x, 0f, m.y);
-            transform.position += dir * MoveSpeed * Time.deltaTime;
+            float dt = Time.deltaTime;
+            var dir = Quaternion.Euler(0f, TopDownCamera.Yaw, 0f) * new Vector3(m.x, 0f, m.y);
+            var p = transform.position + dir * MoveSpeed * dt;
             if (dir.sqrMagnitude > 0.01f)
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir), 1f - Mathf.Exp(-15f * Time.deltaTime));
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir), 1f - Mathf.Exp(-TurnSpeed * dt));
 
-            invuln -= Time.deltaTime;
+            // Stay on the map and on top of the hills (capsule center is 1 unit above its feet).
+            float edge = WorldTerrain.HalfSize - 5f;
+            p.x = Mathf.Clamp(p.x, -edge, edge);
+            p.z = Mathf.Clamp(p.z, -edge, edge);
+            transform.position = WorldTerrain.OnGround(p, 1f);
+
+            invuln -= dt;
 
             // Little squash when hit.
             punch = Mathf.MoveTowards(punch, 0f, Time.deltaTime * 4f);
@@ -41,7 +50,7 @@ namespace SwarmRogue
             if (Hp <= 0f)
             {
                 Hp = 0f;
-                GameManager.I.GameOver();
+                if (GameManager.I != null) GameManager.I.GameOver();
             }
         }
 
