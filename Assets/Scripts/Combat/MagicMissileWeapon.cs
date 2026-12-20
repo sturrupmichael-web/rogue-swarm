@@ -5,15 +5,29 @@ namespace SwarmRogue
 {
     /// <summary>
     /// Magic Missile (SRD 5.1): darts that always hit, 1d4+1 force damage each.
-    /// Casts automatically at the nearest enemies.
+    /// Casts automatically at the nearest enemies. Starting numbers come from the
+    /// "Magic Missile" SpellData asset; level-up upgrades change the copies below.
     /// </summary>
     public class MagicMissileWeapon : MonoBehaviour
     {
+        public const string SpellName = "Magic Missile";
+
+        public SpellData Spell;
         public float Cooldown = 1.1f;
         public int Darts = 1;
         public float DamageBonus = 0f;
         public float MissileSpeed = 16f;
         public float Range = 20f;
+
+        void Awake()
+        {
+            if (Spell == null) Spell = MonsterDatabase.Get().FindSpell(SpellName);
+            if (Spell == null) return; // keep the defaults above
+            Cooldown = Spell.Cooldown;
+            Darts = Mathf.Max(1, Spell.ProjectileCount);
+            MissileSpeed = Spell.ProjectileSpeed;
+            Range = Spell.Range;
+        }
 
         float timer = 0.5f;
         readonly List<(float d2, Enemy e)> candidates = new List<(float, Enemy)>();
@@ -40,7 +54,9 @@ namespace SwarmRogue
             }
         }
 
-        float RollDamage() => Random.Range(1, 5) + 1 + DamageBonus; // 1d4 + 1
+        static readonly Dice DefaultDamage = new Dice(1, 4, 1); // 1d4 + 1
+
+        float RollDamage() => (Spell != null ? Spell.Damage : DefaultDamage).Roll() + DamageBonus;
 
         List<Enemy> NearestEnemies(int count)
         {

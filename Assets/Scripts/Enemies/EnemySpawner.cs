@@ -15,10 +15,12 @@ namespace SwarmRogue
         public float StartRate = 0.3f;     // spawns per second at 0:00
         public float RampSeconds = 120f;   // +1 spawn/sec every this many seconds
         public float HordeInterval = 120f;
+        public float BossInterval = SrdCatalog.BossInterval;
 
         Transform root;
         float spawnBudget;
         float nextHorde;
+        float nextBoss;
 
         // Spatial hash for crowd separation.
         const float CellSize = 1.5f;
@@ -31,6 +33,7 @@ namespace SwarmRogue
             root = new GameObject("Enemies").transform;
             root.SetParent(GameManager.RunRoot, false);
             nextHorde = HordeInterval;
+            nextBoss = BossInterval;
         }
 
         void Update()
@@ -57,7 +60,15 @@ namespace SwarmRogue
             {
                 spawnBudget -= 1f;
                 if (Enemy.All.Count >= aliveCap) { spawnBudget = 0f; break; }
-                Enemy.Spawn(PickDef(t), RandomRingPoint(gm.Player.transform.position), root);
+                var def = PickDef(t);
+                if (def == null) break;
+                Enemy.Spawn(def, RandomRingPoint(gm.Player.transform.position), root);
+            }
+
+            if (t >= nextBoss)
+            {
+                nextBoss += BossInterval;
+                SpawnBosses(gm.Player.transform.position, 1 + (int)(t / 600f));
             }
 
             if (t >= nextHorde)
@@ -67,30 +78,48 @@ namespace SwarmRogue
             }
         }
 
-        /// <summary>A full circle of goblins closing in at once.</summary>
+        /// <summary>A full circle of the horde monster (Goblins by default) closing in at once.</summary>
         void SpawnHorde(Vector3 center, int count)
         {
+            var horde = MonsterDatabase.Get().GetHordeMonster();
+            if (horde == null) return;
             for (int i = 0; i < count && Enemy.All.Count < MaxEnemies; i++)
             {
                 float a = i * Mathf.PI * 2f / count;
                 var p = center + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * SpawnRadiusMin;
-                Enemy.Spawn(EnemyDef.Goblin, p, root);
+                Enemy.Spawn(horde, p, root);
             }
         }
 
-        EnemyDef PickDef(float t)
+        /// <summary>A boss (Ogre) walks in from the edge of the ring, ignoring the alive cap.</summary>
+        void SpawnBosses(Vector3 center, int count)
         {
-            float total = 0f;
-            foreach (var d in EnemyDef.All) if (t >= d.UnlockTime) total += d.SpawnWeight;
-            float r = Random.value * total;
-            foreach (var d in EnemyDef.All)
+            foreach (var m in MonsterDatabase.Get().Monsters)
             {
-                if (t < d.UnlockTime) continue;
+                if (m == null || !m.IsBoss) continue;
+                for (int i = 0; i < count; i++)
+                    Enemy.Spawn(m, RandomRingPoint(center), root);
+            }
+        }
+
+        /// <summary>Weighted random pick among the unlocked, non-boss monsters.</summary>
+        MonsterData PickDef(float t)
+        {
+            var monsters = MonsterDatabase.Get().Monsters;
+            float total = 0f;
+            foreach (var d in monsters) if (Spawnable(d, t)) total += d.SpawnWeight;
+            if (total <= 0f) return MonsterDatabase.Get().GetHordeMonster();
+            float r = Random.value * total;
+            foreach (var d in monsters)
+            {
+                if (!Spawnable(d, t)) continue;
                 r -= d.SpawnWeight;
                 if (r <= 0f) return d;
             }
-            return EnemyDef.Goblin;
+            return MonsterDatabase.Get().GetHordeMonster();
         }
+
+        static bool Spawnable(MonsterData d, float t) => d != null && !d.IsBoss && t >= d.UnlockTime && d.SpawnWeight > 0f;
 
         Vector3 RandomRingPoint(Vector3 center)
         {
@@ -121,7 +150,7 @@ namespace SwarmRogue
                 var p = e.transform.position;
                 var to = new Vector3(pp.x - p.x, 0f, pp.z - p.z);
                 float d = to.magnitude;
-                if (d > 0.001f) p += to / d * e.Def.Speed * dt;
+                if (d > 0.001f) p += to / d * e.Def.MoveSpeed * dt;
                 pos[i] = p;
             }
 

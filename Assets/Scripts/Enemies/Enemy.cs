@@ -11,15 +11,15 @@ namespace SwarmRogue
     {
         public static readonly List<Enemy> All = new List<Enemy>();
 
-        public EnemyDef Def;
+        public MonsterData Def;
         public float Hp;
         public bool IsDead => Hp <= 0f;
 
         float punch;
 
-        public static Enemy Spawn(EnemyDef def, Vector3 position, Transform parent)
+        public static Enemy Spawn(MonsterData def, Vector3 position, Transform parent)
         {
-            var go = Prims.Make(PrimitiveType.Capsule, def.Name, def.Color, parent);
+            var go = Prims.Make(PrimitiveType.Capsule, def.DisplayName, def.Color, parent);
             go.transform.localScale = Vector3.one * def.Scale;
             go.transform.position = WorldTerrain.OnGround(position, def.Scale);
             var e = go.AddComponent<Enemy>();
