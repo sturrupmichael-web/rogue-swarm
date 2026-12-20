@@ -12,22 +12,7 @@ namespace SwarmRogue
         public int MaxEnemies = 800;
         public float SpawnRadiusMin = 22f;
         public float SpawnRadiusMax = 28f;
-        public float HordeInterval = 90f;
-
-        [Header("Spawn pacing")]
-        [Tooltip("Spawns per second at the start of a run.")]
-        public float StartRate = 0.6f;
-        [Tooltip("Extra spawns per second added each minute.")]
-        public float RatePerMinute = 1.0f;
-        [Tooltip("Spawn rate never goes above this.")]
-        public float MaxRate = 6f;
-        [Tooltip("Max enemies alive at the start; grows by AliveCapPerMinute.")]
-        public int StartAliveCap = 25;
-        public int AliveCapPerMinute = 60;
-
-        [Header("Hordes")]
-        public int HordeBaseCount = 20;
-        public int HordeCountPerMinute = 10;
+        public float HordeInterval = 60f;
 
         Transform root;
         float spawnBudget;
@@ -59,22 +44,20 @@ namespace SwarmRogue
         void SpawnTick(GameManager gm, float dt)
         {
             float t = gm.RunTime;
-            // Gentle start, ramps up slowly, capped.
-            float minutes = t / 60f;
-            float rate = Mathf.Min(StartRate + RatePerMinute * minutes, MaxRate);
-            int aliveCap = Mathf.Min(MaxEnemies, StartAliveCap + (int)(AliveCapPerMinute * minutes));
+            // Starts at ~1.5 spawns/sec, ramps up over time.
+            float rate = 1.5f + t / 15f;
             spawnBudget += rate * dt;
             while (spawnBudget >= 1f)
             {
                 spawnBudget -= 1f;
-                if (Enemy.All.Count >= aliveCap) { spawnBudget = 0f; break; }
+                if (Enemy.All.Count >= MaxEnemies) { spawnBudget = 0f; break; }
                 Enemy.Spawn(PickDef(t), RandomRingPoint(gm.Player.transform.position), root);
             }
 
             if (t >= nextHorde)
             {
                 nextHorde += HordeInterval;
-                SpawnHorde(gm.Player.transform.position, HordeBaseCount + (int)minutes * HordeCountPerMinute);
+                SpawnHorde(gm.Player.transform.position, 30 + (int)(t / 60f) * 15);
             }
         }
 
