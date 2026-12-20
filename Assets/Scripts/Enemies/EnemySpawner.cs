@@ -12,9 +12,9 @@ namespace SwarmRogue
         public int MaxEnemies = 800;
         public float SpawnRadiusMin = 22f;
         public float SpawnRadiusMax = 28f;
-        public float StartRate = 0.6f;     // spawns per second at 0:00
-        public float RampSeconds = 60f;    // +1 spawn/sec every this many seconds
-        public float HordeInterval = 90f;
+        public float StartRate = 0.3f;     // spawns per second at 0:00
+        public float RampSeconds = 120f;   // +1 spawn/sec every this many seconds
+        public float HordeInterval = 120f;
 
         Transform root;
         float spawnBudget;
@@ -47,11 +47,11 @@ namespace SwarmRogue
         void SpawnTick(GameManager gm, float dt)
         {
             float t = gm.RunTime;
-            // Starts at ~0.6 spawns/sec and adds ~1/sec every minute
-            // (1:00 = 1.6/s, 3:00 = 3.6/s, 5:00 = 5.6/s).
+            // Starts at ~0.3 spawns/sec and adds ~1/sec every two minutes
+            // (1:00 = 0.8/s, 3:00 = 1.8/s, 5:00 = 2.8/s).
             float rate = StartRate + t / RampSeconds;
-            // How many can be alive at once also grows: 40 at the start, ~130 at 1:00, ~490 at 5:00.
-            int aliveCap = Mathf.Min(MaxEnemies, 40 + (int)(t * 1.5f));
+            // How many can be alive at once also grows: 20 at the start, ~65 at 1:00, ~245 at 5:00.
+            int aliveCap = Mathf.Min(MaxEnemies, 20 + (int)(t * 0.75f));
             spawnBudget += rate * dt;
             while (spawnBudget >= 1f)
             {
@@ -63,7 +63,7 @@ namespace SwarmRogue
             if (t >= nextHorde)
             {
                 nextHorde += HordeInterval;
-                SpawnHorde(gm.Player.transform.position, 15 + (int)(t / 60f) * 8);
+                SpawnHorde(gm.Player.transform.position, 10 + (int)(t / 60f) * 5);
             }
         }
 
