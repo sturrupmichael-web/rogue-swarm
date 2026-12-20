@@ -27,6 +27,7 @@ namespace SwarmRogue
         void Awake()
         {
             root = new GameObject("Enemies").transform;
+            root.SetParent(GameManager.RunRoot, false);
             nextHorde = HordeInterval;
         }
 

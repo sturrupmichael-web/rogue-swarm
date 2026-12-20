@@ -20,6 +20,7 @@ namespace SwarmRogue
             var r = go.GetComponent<Renderer>();
             r.sharedMaterial = Mat(r.sharedMaterial, color);
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            if (parent == null) parent = GameManager.RunRoot;
             if (parent != null) go.transform.SetParent(parent, false);
             return go;
         }
