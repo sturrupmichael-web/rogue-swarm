@@ -1,0 +1,58 @@
+using UnityEngine;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
+
+namespace SwarmRogue
+{
+    /// <summary>Works with both the new Input System and the old Input Manager.</summary>
+    public static class GameInput
+    {
+        public static Vector2 Move()
+        {
+#if ENABLE_INPUT_SYSTEM
+            Vector2 v = Vector2.zero;
+            var k = Keyboard.current;
+            if (k != null)
+            {
+                if (k.aKey.isPressed || k.leftArrowKey.isPressed) v.x -= 1;
+                if (k.dKey.isPressed || k.rightArrowKey.isPressed) v.x += 1;
+                if (k.sKey.isPressed || k.downArrowKey.isPressed) v.y -= 1;
+                if (k.wKey.isPressed || k.upArrowKey.isPressed) v.y += 1;
+            }
+            var g = Gamepad.current;
+            if (g != null && g.leftStick.ReadValue().sqrMagnitude > 0.04f) v = g.leftStick.ReadValue();
+            return Vector2.ClampMagnitude(v, 1f);
+#else
+            return Vector2.ClampMagnitude(new Vector2(Input.GetAxisRaw("Horizontal"), Input.GetAxisRaw("Vertical")), 1f);
+#endif
+        }
+
+        /// <summary>Returns 0, 1 or 2 when the player presses 1, 2 or 3 this frame, otherwise -1.</summary>
+        public static int ChoicePressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var k = Keyboard.current;
+            if (k == null) return -1;
+            if (k.digit1Key.wasPressedThisFrame || k.numpad1Key.wasPressedThisFrame) return 0;
+            if (k.digit2Key.wasPressedThisFrame || k.numpad2Key.wasPressedThisFrame) return 1;
+            if (k.digit3Key.wasPressedThisFrame || k.numpad3Key.wasPressedThisFrame) return 2;
+            return -1;
+#else
+            if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1)) return 0;
+            if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2)) return 1;
+            if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)) return 2;
+            return -1;
+#endif
+        }
+
+        public static bool RestartPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame;
+#else
+            return Input.GetKeyDown(KeyCode.R);
+#endif
+        }
+    }
+}

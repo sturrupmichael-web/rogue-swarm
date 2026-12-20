@@ -1,0 +1,62 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SwarmRogue
+{
+    /// <summary>
+    /// Magic Missile (SRD 5.1): darts that always hit, 1d4+1 force damage each.
+    /// Casts automatically at the nearest enemies.
+    /// </summary>
+    public class MagicMissileWeapon : MonoBehaviour
+    {
+        public float Cooldown = 1.1f;
+        public int Darts = 1;
+        public float DamageBonus = 0f;
+        public float MissileSpeed = 16f;
+        public float Range = 20f;
+
+        float timer = 0.5f;
+        readonly List<(float d2, Enemy e)> candidates = new List<(float, Enemy)>();
+
+        void Update()
+        {
+            timer -= Time.deltaTime;
+            if (timer > 0f) return;
+
+            var targets = NearestEnemies(Darts);
+            if (targets.Count == 0) return;
+            timer = Cooldown;
+
+            var origin = transform.position + Vector3.up * 0.6f;
+            for (int i = 0; i < Darts; i++)
+            {
+                var target = targets[i % targets.Count];
+                // Fan the darts out sideways, then they curve in on their targets.
+                float spread = Darts == 1 ? 0f : Mathf.Lerp(-60f, 60f, i / (float)(Darts - 1));
+                var toTarget = target.transform.position - origin;
+                toTarget.y = 0f;
+                var dir = Quaternion.Euler(0f, spread, 0f) * toTarget.normalized + Vector3.up * 0.4f;
+                MagicMissile.Spawn(origin, dir.normalized, target, MissileSpeed, RollDamage());
+            }
+        }
+
+        float RollDamage() => Random.Range(1, 5) + 1 + DamageBonus; // 1d4 + 1
+
+        List<Enemy> NearestEnemies(int count)
+        {
+            candidates.Clear();
+            var p = transform.position;
+            float r2 = Range * Range;
+            foreach (var e in Enemy.All)
+            {
+                var o = e.transform.position - p;
+                float d2 = o.x * o.x + o.z * o.z;
+                if (d2 <= r2) candidates.Add((d2, e));
+            }
+            candidates.Sort((a, b) => a.d2.CompareTo(b.d2));
+            var result = new List<Enemy>(count);
+            for (int i = 0; i < candidates.Count && i < count; i++) result.Add(candidates[i].e);
+            return result;
+        }
+    }
+}
