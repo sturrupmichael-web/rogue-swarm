@@ -47,7 +47,7 @@ namespace SwarmRogue
         void SpawnTick(GameManager gm, float dt)
         {
             float t = gm.RunTime;
-            // Starts at ~0.3 spawns/sec and adds ~1/sec every 2 minutes
+            // Starts at ~0.3 spawns/sec and adds ~1/sec every two minutes
             // (1:00 = 0.8/s, 3:00 = 1.8/s, 5:00 = 2.8/s).
             float rate = StartRate + t / RampSeconds;
             // How many can be alive at once also grows: 20 at the start, ~65 at 1:00, ~245 at 5:00.
