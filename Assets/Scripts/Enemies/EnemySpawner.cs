@@ -63,7 +63,7 @@ namespace SwarmRogue
             if (t >= nextHorde)
             {
                 nextHorde += HordeInterval;
-                SpawnHorde(gm.Player.transform.position, 10 + (int)(t / 60f) * 5);
+                SpawnHorde(gm.Player.transform.position, 10 + (int)(t / 60f) * 4);
             }
         }
 
