@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.SceneManagement;
 
 namespace SwarmRogue
 {
@@ -11,6 +10,9 @@ namespace SwarmRogue
     public class GameManager : MonoBehaviour
     {
         public static GameManager I { get; private set; }
+
+        /// <summary>Everything a run creates lives under this, so restart can wipe it in one go.</summary>
+        public static Transform RunRoot { get; private set; }
 
         public PlayerController Player { get; private set; }
         public MagicMissileWeapon Weapon { get; private set; }
@@ -30,6 +32,7 @@ namespace SwarmRogue
         {
             I = this;
             Time.timeScale = 1f;
+            RunRoot = new GameObject("Run").transform;
             BuildWorld();
         }
 
@@ -46,6 +49,7 @@ namespace SwarmRogue
 
             // Scattered rocks so you can feel yourself moving.
             var rocks = new GameObject("Rocks").transform;
+            rocks.SetParent(RunRoot, false);
             var rockColor = new Color(0.42f, 0.4f, 0.38f);
             var rng = new System.Random(1234);
             for (int i = 0; i < 250; i++)
@@ -60,6 +64,7 @@ namespace SwarmRogue
             if (FindFirstObjectByType<Light>() == null)
             {
                 var sun = new GameObject("Sun").AddComponent<Light>();
+                sun.transform.SetParent(RunRoot, false);
                 sun.type = LightType.Directional;
                 sun.shadows = LightShadows.Soft;
                 sun.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
@@ -149,12 +154,14 @@ namespace SwarmRogue
             Time.timeScale = 0f;
         }
 
+        /// <summary>Wipes the run and builds a fresh one. Works in unsaved scenes too.</summary>
         void Restart()
         {
             Time.timeScale = 1f;
-            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex >= 0
-                ? SceneManager.GetActiveScene().buildIndex
-                : 0);
+            if (RunRoot != null) Destroy(RunRoot.gameObject);
+            RunRoot = null;
+            Destroy(gameObject);
+            new GameObject("GameManager").AddComponent<GameManager>();
         }
 
         // ---------- Gray-box HUD (Unity IMGUI, no setup needed) ----------
