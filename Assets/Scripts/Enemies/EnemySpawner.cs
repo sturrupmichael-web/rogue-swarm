@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace SwarmRogue
 {
-    public enum RoomPhase { Sealed, Wave, Surge, Clear }
+    public enum RoomPhase { Entering, Sealed, Wave, Surge, Clear }
 
     /// <summary>
     /// Runs the fight in one room: a short seal, a wave in groups, a surge with everything that is left,
@@ -16,16 +16,22 @@ namespace SwarmRogue
         public const float MinPlayerDistance = 10f; // nothing spawns closer to the player than this
         public const float SpawnScatter = 1.2f;     // how far around a spawn point a group appears
 
-        public int RoomBudget = 30;          // a monster costs its XP value, and a goblin is worth 1
+        // A monster costs its XP value, and a goblin is worth 1.
+        public const int FirstRoomBudget = 30;
+        public const int BudgetPerRoom = 6;  // added for every room already entered
+
+        public int RoomBudget;               // set by BeginRoom
+        public int MaxAlive = 60;            // more than this never walk around at once; the rest waits
         public float SealSeconds = 2f;       // quiet time before the first group
         public float WaveShare = 0.6f;       // part of the budget that arrives in groups; the rest is the surge
-        public int GroupSize = 6;
+        public int Groups = 3;               // the wave comes in about this many groups
+        public int GroupSize = 6;            // but never smaller ones than this
         public float GroupInterval = 5f;     // seconds between groups (sooner if everything is dead)
         public int SurgeWhenAlive = 4;       // the surge starts once the wave is down to this many
 
         static readonly Color SpawnPointColor = new Color(0.55f, 1f, 0.35f);
 
-        public RoomPhase Phase { get; private set; } = RoomPhase.Sealed;
+        public RoomPhase Phase { get; private set; } = RoomPhase.Entering;
 
         /// <summary>Enemies still to beat in this room, spawned or not.</summary>
         public int Remaining => Enemy.All.Count + budgetLeft / monsterCost;
@@ -39,6 +45,7 @@ namespace SwarmRogue
         readonly List<Vector3> usable = new List<Vector3>();
         readonly List<Transform> glows = new List<Transform>();
 
+        const float RefillInterval = 1f;     // when a surge is too big to fit, more arrives this often
         const float LookInterval = 0.2f;     // how often each enemy checks if it can see the player
         const float JumpForgiveness = 0.25f; // feet this far below the top of an enemy still clear it
         const float KnockDecay = 5f;         // how fast knocked enemies stop sliding
@@ -56,14 +63,41 @@ namespace SwarmRogue
             root.SetParent(GameManager.RunRoot, false);
             monster = MonsterDatabase.Get().GetHordeMonster();
             monsterCost = Mathf.Max(1, monster.Xp);
-            budgetLeft = RoomBudget;
+        }
 
-            foreach (var p in GameManager.I.Room.SpawnPoints)
+        /// <summary>Gets ready for a new room. Nothing spawns until StartFight.</summary>
+        public void BeginRoom(Room room, Transform view, DoorOffer offer)
+        {
+            Phase = RoomPhase.Entering;
+            RoomBudget = Mathf.RoundToInt((FirstRoomBudget + BudgetPerRoom * (room.Number - 1)) * offer.Budget);
+            budgetLeft = RoomBudget;
+            glows.Clear(); // the old ones went away with their room
+            if (!offer.IsFight) return;
+            foreach (var p in room.SpawnPoints)
             {
-                var disc = Prims.MakeGlow(PrimitiveType.Sphere, "SpawnPoint", SpawnPointColor, root);
+                var disc = Prims.MakeGlow(PrimitiveType.Sphere, "SpawnPoint", SpawnPointColor, view);
                 disc.transform.position = WorldTerrain.OnGround(p, 0.02f);
                 glows.Add(disc.transform);
             }
+        }
+
+        /// <summary>The player is in and the entrance is sealed.</summary>
+        public void StartFight()
+        {
+            timer = 0f;
+            Phase = RoomPhase.Sealed;
+            if (RoomBudget > 0) return;
+            Phase = RoomPhase.Clear; // a quiet room
+            GameManager.I.RoomClear();
+        }
+
+        /// <summary>Debug: beats whatever is left of the fight.</summary>
+        public void ClearNow()
+        {
+            if (Phase == RoomPhase.Entering || Phase == RoomPhase.Clear) return;
+            for (int i = Enemy.All.Count - 1; i >= 0; i--) Enemy.All[i].TakeDamage(float.MaxValue);
+            budgetLeft = 0;
+            Phase = RoomPhase.Surge;
         }
 
         void Update()
@@ -82,7 +116,7 @@ namespace SwarmRogue
         /// <summary>Debug: takes every enemy off the floor (no kills, no gems). The fight starts over when they come back.</summary>
         public void EnemiesToggled()
         {
-            if (Phase == RoomPhase.Clear) return;
+            if (Phase == RoomPhase.Clear || Phase == RoomPhase.Entering) return;
             for (int i = Enemy.All.Count - 1; i >= 0; i--) GameManager.I.EnemyPool.Release(Enemy.All[i]);
             budgetLeft = RoomBudget;
             timer = 0f;
@@ -122,17 +156,30 @@ namespace SwarmRogue
                     if (budgetLeft > surgeBudget)
                     {
                         if (timer < GroupInterval && alive > 0) return;
+                        int whole = Mathf.RoundToInt(RoomBudget * WaveShare / monsterCost);
+                        int size = Mathf.Max(GroupSize, Mathf.CeilToInt(whole / (float)Groups));
+                        size = Mathf.Min(size, (budgetLeft - surgeBudget) / monsterCost, MaxAlive - alive);
+                        if (size <= 0) return;
                         timer = 0f;
-                        SpawnGroup(gm, Mathf.Min(GroupSize, (budgetLeft - surgeBudget) / monsterCost));
+                        SpawnGroup(gm, size);
                     }
                     else if (alive <= SurgeWhenAlive)
                     {
                         Phase = RoomPhase.Surge;
-                        SpawnGroup(gm, budgetLeft / monsterCost);
+                        timer = RefillInterval;
                     }
                     break;
 
                 case RoomPhase.Surge:
+                    // Everything left at once, or as much as fits; the rest follows as soon as there is space.
+                    if (budgetLeft >= monsterCost)
+                    {
+                        int count = Mathf.Min(budgetLeft / monsterCost, MaxAlive - alive);
+                        if (count <= 0 || timer < RefillInterval) return;
+                        timer = 0f;
+                        SpawnGroup(gm, count);
+                        return;
+                    }
                     if (alive > 0) return;
                     Phase = RoomPhase.Clear;
                     foreach (var g in glows) g.gameObject.SetActive(false);
@@ -150,7 +197,7 @@ namespace SwarmRogue
             foreach (var p in gm.Room.SpawnPoints)
                 if (Flat(p, player) >= MinPlayerDistance + SpawnScatter) usable.Add(p);
             rng.Shuffle(usable);
-            int points = Phase == RoomPhase.Surge ? usable.Count : 1;
+            int points = Phase == RoomPhase.Surge ? usable.Count : Mathf.Clamp(Mathf.CeilToInt(count / 12f), 1, usable.Count);
             for (int i = 0; i < count; i++)
             {
                 float a = rng.Range(0f, Mathf.PI * 2f), r = SpawnScatter * Mathf.Sqrt(rng.Value);

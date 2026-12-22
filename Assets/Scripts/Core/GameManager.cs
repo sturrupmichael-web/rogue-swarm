@@ -26,6 +26,12 @@ namespace SwarmRogue
 
         public RunRng Rng { get; private set; }
         public Room Room { get; private set; }
+        public RoomView View { get; private set; }
+        public RoomChain Chain { get; private set; }
+
+        /// <summary>What the current room is, and what is behind each of its exits.</summary>
+        public DoorOffer Offer { get; private set; }
+        public List<DoorOffer> Offers { get; private set; }
 
         public Pool<Enemy> EnemyPool { get; private set; }
         public Pool<MagicMissile> MissilePool { get; private set; }
@@ -44,6 +50,8 @@ namespace SwarmRogue
         List<Upgrade> choices = new List<Upgrade>();
         int selected;
         float menuOpenFor;
+        float clearFor;
+        const float ClearBannerSeconds = 2.5f;
 
         // The jump button also confirms, so ignore it for a moment: a level-up can pop up mid-jump.
         const float ConfirmDelay = 0.35f;
@@ -68,18 +76,17 @@ namespace SwarmRogue
 
         void BuildWorld()
         {
-            Room = RoomBuilder.Generate(Rng);
-            WorldTerrain.SetRoom(Room);
-            RoomBuilder.BuildVisuals(Room);
+            UseRoom(RoomBuilder.Generate(Rng), DoorOffer.Opening());
 
-            if (FindFirstObjectByType<Light>() == null)
+            var sun = FindFirstObjectByType<Light>();
+            if (sun == null)
             {
-                var sun = new GameObject("Sun").AddComponent<Light>();
+                sun = new GameObject("Sun").AddComponent<Light>();
                 sun.transform.SetParent(RunRoot, false);
                 sun.type = LightType.Directional;
                 sun.shadows = LightShadows.Soft;
-                sun.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
             }
+            sun.transform.rotation = Quaternion.Euler(50f, -30f, 0f); // RoomChain turns it
 
             // Player: a blue capsule (the wizard) with a small "nose" showing which way it faces.
             var p = Prims.Make(PrimitiveType.Capsule, "Player", new Color(0.3f, 0.5f, 1f));
@@ -101,6 +108,35 @@ namespace SwarmRogue
             follow.Follow(p.transform);
 
             Spawner = gameObject.AddComponent<EnemySpawner>();
+            Spawner.BeginRoom(Room, View.Root, Offer);
+            Spawner.StartFight();
+            Chain = gameObject.AddComponent<RoomChain>();
+            Chain.Begin(follow, sun);
+        }
+
+        /// <summary>Makes this the room that everything asks about, and builds it.</summary>
+        void UseRoom(Room room, DoorOffer offer)
+        {
+            Room = room;
+            Offer = offer;
+            Offers = DoorOffer.Roll(Rng.Doors, room.Exits.Count, !offer.IsFight);
+            RoomShape.Current = room.Shape;
+            WorldTerrain.SetRoom(room);
+            View = RoomBuilder.BuildVisuals(room);
+            for (int i = 0; i < room.Exits.Count; i++) RoomBuilder.BuildSign(room.Exits[i], Offers[i], View.Root);
+        }
+
+        /// <summary>Swaps the old room for the next one. The player keeps everything; RoomChain moves it over.</summary>
+        public void EnterRoom(Room room, DoorOffer offer)
+        {
+            MagicMissile.RemoveAll();
+            XpGem.GrantAll();
+            View.Root.gameObject.SetActive(false);
+            Destroy(View.Root.gameObject);
+            Rng = new RunRng(Rng.Seed, Rng.Floor, room.Number);
+            IsRoomClear = false;
+            UseRoom(room, offer);
+            Spawner.BeginRoom(room, View.Root, offer);
         }
 
         void Update()
@@ -130,8 +166,11 @@ namespace SwarmRogue
                 return;
             }
 
+            if (GameInput.ClearRoomPressed()) Spawner.ClearNow();
+
             if (IsRoomClear)
             {
+                clearFor += Time.deltaTime;
                 if (GameInput.RestartPressed()) Restart(Rng.Seed);
                 return;
             }
@@ -183,7 +222,18 @@ namespace SwarmRogue
         {
             if (IsRoomClear || IsGameOver) return;
             IsRoomClear = true;
+            clearFor = 0f;
             XpGem.CollectAll();
+            Chain.OpenExits();
+            switch (Offer.Reward)
+            {
+                case RoomReward.Heal: Player.Heal(DoorOffer.HealAmount); break;
+                case RoomReward.Xp: AddXp(DoorOffer.XpAmount); break;
+                case RoomReward.Upgrade:
+                    pendingLevelUps++;
+                    if (!IsLevelingUp) OpenLevelUp();
+                    break;
+            }
         }
 
         public void GameOver()
@@ -237,8 +287,8 @@ namespace SwarmRogue
             GUI.Label(new Rect(28, 28, 360, 32), $"HP {Mathf.CeilToInt(Player.Hp)} / {Mathf.CeilToInt(Player.MaxHp)}", label);
 
             int mins = (int)(RunTime / 60f), secs = (int)(RunTime % 60f);
-            GUI.Label(new Rect(20, 66, 600, 36), $"Level {Level}    Kills {Kills}    {mins:00}:{secs:00}    Enemies left {Spawner.Remaining}", label);
-            GUI.Label(new Rect(20, 98, 600, 36), $"Seed {Rng.Seed:000000}    {(EnemiesOff ? "Enemies OFF (F1)" : Spawner.Phase.ToString())}", label);
+            GUI.Label(new Rect(20, 66, 1200, 36), $"Level {Level}    Kills {Kills}    {mins:00}:{secs:00}    Enemies left {Spawner.Remaining}", label);
+            GUI.Label(new Rect(20, 98, 1200, 36), $"Room {Room.Number}  {Offer.Type}    Seed {Rng.Seed:000000}    {(EnemiesOff ? "Enemies OFF (F1)" : Spawner.Phase.ToString())}", label);
 
             // Dash charges, the next one filling up.
             for (int i = 0; i < Player.MaxDashCharges; i++)
@@ -255,14 +305,18 @@ namespace SwarmRogue
 
             if (IsRoomClear && !IsLevelingUp && !IsGameOver)
             {
-                GUI.Label(new Rect(0, 200, w, 80), "ROOM CLEAR", big);
-                GUI.Label(new Rect(0, 280, w, 40), "R (Start): same room again    N (Select): new room", center);
+                if (clearFor < ClearBannerSeconds)
+                {
+                    GUI.Label(new Rect(0, 200, w, 80), "ROOM CLEAR", big);
+                    GUI.Label(new Rect(0, 280, w, 40), $"Reward: {Offer.RewardText}", center);
+                }
+                GUI.Label(new Rect(0, 1020, w, 40), "Walk through a door    ·    R (Start): restart the run", center);
             }
 
             if (IsLevelingUp)
             {
                 Dim(w);
-                GUI.Label(new Rect(0, 220, w, 80), "LEVEL UP! Pick one", big);
+                GUI.Label(new Rect(0, 220, w, 80), "Pick an upgrade", big);
                 float bw = 380, bh = 200, gap = 40;
                 float x0 = (w - (bw * choices.Count + gap * (choices.Count - 1))) / 2f;
                 for (int i = 0; i < choices.Count; i++)
@@ -279,7 +333,7 @@ namespace SwarmRogue
             {
                 Dim(w);
                 GUI.Label(new Rect(0, 300, w, 80), "YOU DIED", big);
-                GUI.Label(new Rect(0, 400, w, 60), $"Survived {mins:00}:{secs:00}  ·  Level {Level}  ·  {Kills} kills", center);
+                GUI.Label(new Rect(0, 400, w, 60), $"Room {Room.Number}  ·  {mins:00}:{secs:00}  ·  Level {Level}  ·  {Kills} kills", center);
                 if (GUI.Button(new Rect(w / 2f - 160, 500, 320, 80), "Restart (R / Start)", button)) Restart(Rng.Seed);
                 GUI.Label(new Rect(0, 600, w, 40), "N (Select): new room", center);
             }

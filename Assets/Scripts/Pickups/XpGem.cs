@@ -48,6 +48,18 @@ namespace SwarmRogue
             foreach (var g in All) g.Attract();
         }
 
+        /// <summary>Gives the player every gem that hasn't arrived yet, for a change of room.</summary>
+        public static void GrantAll()
+        {
+            int total = 0;
+            for (int i = All.Count - 1; i >= 0; i--)
+            {
+                total += All[i].value;
+                GameManager.I.GemPool.Release(All[i]);
+            }
+            if (total > 0) GameManager.I.AddXp(total);
+        }
+
         void OnEnable() => All.Add(this);
         void OnDisable() => All.Remove(this);
 

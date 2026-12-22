@@ -30,7 +30,7 @@ namespace SwarmRogue
         float timer;
         Vector3 goal;
 
-        public FlowField(Rect room)
+        public FlowField(Rect room, RoomGeometry shape)
         {
             originX = Mathf.Floor(room.xMin) - 1f;
             originZ = Mathf.Floor(room.yMin) - 1f;
@@ -44,7 +44,7 @@ namespace SwarmRogue
             for (int i = 0; i < open.Length; i++)
             {
                 var c = Center(i);
-                float d = RoomShape.WalkDistance(c.x, c.y);
+                float d = shape.WalkDistance(c.x, c.y);
                 open[i] = d >= Clearance;
                 extra[i] = d < RoomyClearance ? TightPenalty : 0;
                 cost[i] = Unreached;

@@ -50,8 +50,28 @@ namespace SwarmRogue
             cam.fieldOfView = FieldOfView;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Color.black;
-            reach = float.MaxValue;
+            reach = top = float.MaxValue;
             Place(1f, 1f);
+        }
+
+        // Set every frame by RoomChain: corridors are narrow and have a low ceiling.
+        float reachLimit = float.MaxValue, heightLimit = float.MaxValue;
+        float top = float.MaxValue;
+
+        public void Limit(float maxReach, float maxHeight)
+        {
+            reachLimit = maxReach;
+            heightLimit = maxHeight;
+        }
+
+        /// <summary>Moves along when the room is swapped, so the picture doesn't change.</summary>
+        public void Warp(System.Func<Vector3, Vector3> map, float turn)
+        {
+            float y = smoothPivot.y;
+            smoothPivot = map(smoothPivot);
+            smoothPivot.y = y;
+            Yaw += turn;
+            smoothYaw += turn;
         }
 
         void LateUpdate()
@@ -82,19 +102,25 @@ namespace SwarmRogue
             smoothPitch = Mathf.Lerp(smoothPitch, pitch, follow);
 
             // The pivot trails the player a little, which could cut a corner: keep it inside too.
-            var center = RoomShape.PushInside(smoothPivot, WallRadius + 0.05f);
+            var center = RoomShape.Current.CameraPushInside(smoothPivot, WallRadius + 0.05f);
 
             // How far back can it go before a wall? Pull in at once, back out gently.
             var back = Quaternion.Euler(0f, smoothYaw, 0f) * Vector3.back;
             float wanted = Mathf.Cos(smoothPitch * Mathf.Deg2Rad) * Distance;
-            float free = RoomShape.Cast(center, back, wanted, WallRadius);
+            float free = Mathf.Min(reachLimit, RoomShape.Current.CameraCast(center, back, wanted, WallRadius));
             reach = free < reach ? free : Mathf.Lerp(reach, free, backOut);
 
             float up = Mathf.Sin(smoothPitch * Mathf.Deg2Rad) * Distance * (reach / wanted);
             if (reach < MinDistance) up = Mathf.Max(up, Mathf.Sqrt(MinDistance * MinDistance - reach * reach));
 
             var pos = center + back * reach + Vector3.up * up;
-            pos.y = Mathf.Clamp(pos.y, WorldTerrain.Height(pos.x, pos.z) + 0.8f, RoomBuilder.WallHeight - 0.7f); // a jump must not lift it through the ceiling
+
+            // Stay under the ceiling, also when a jump lifts the player. Down at once, up again gently.
+            float ceiling = Mathf.Min(heightLimit, RoomBuilder.WallHeight - 0.7f);
+            if (RoomShape.Current.PassageAt(pos) != null) ceiling = RoomBuilder.DoorHeight - 0.4f;
+            top = ceiling < top ? ceiling : Mathf.Lerp(top, ceiling, backOut);
+            center.y = Mathf.Min(center.y, top - 0.2f);
+            pos.y = Mathf.Clamp(pos.y, WorldTerrain.Height(pos.x, pos.z) + 0.8f, top);
             transform.position = pos;
             float lookDown = Mathf.Atan2(pos.y - center.y, Mathf.Max(reach, 0.01f)) * Mathf.Rad2Deg;
             transform.rotation = Quaternion.Euler(lookDown, smoothYaw, 0f);

@@ -90,6 +90,17 @@ namespace SwarmRogue
 #endif
         }
 
+        /// <summary>Debug: beat the current room at once. F2, or d-pad up.</summary>
+        public static bool ClearRoomPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return (Keyboard.current != null && Keyboard.current.f2Key.wasPressedThisFrame)
+                || (Gamepad.current != null && Gamepad.current.dpad.up.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.F2);
+#endif
+        }
+
         /// <summary>Camera look this frame in degrees (mouse, or right stick on a gamepad). x = yaw, y = pitch.</summary>
         public static Vector2 Look(float mouseSensitivity, float stickDegreesPerSecond)
         {

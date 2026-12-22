@@ -34,13 +34,16 @@ namespace SwarmRogue.EditorTools
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var room = RoomBuilder.Generate(new RunRng(seed));
                 slowest = Mathf.Max(slowest, (float)watch.Elapsed.TotalMilliseconds);
+                RoomShape.Current = room.Shape;
                 worstAttempt = Mathf.Max(worstAttempt, room.Attempt);
 
                 foreach (var p in Problems(room)) problems.Add($"seed {seed}: {p}");
                 optimistic = Mathf.Max(optimistic, Overestimate(room, count <= 20 ? 0.7f : 3.1f));
                 string first = Fingerprint(room);
                 if (!layouts.Add(first)) problems.Add($"seed {seed}: same layout as another seed");
-                if (Fingerprint(RoomBuilder.Generate(new RunRng(seed))) != first) problems.Add($"seed {seed}: second build differs");
+                var again = RoomBuilder.Generate(new RunRng(seed));
+                RoomShape.Current = again.Shape;
+                if (Fingerprint(again) != first) problems.Add($"seed {seed}: second build differs");
                 if (count <= 20)
                     summary.AppendLine($"  seed {seed}: {room.Bounds.width:0} x {room.Bounds.height:0}, {room.Exits.Count} exits, " +
                                        $"{RoomShape.Pillars.Count} pillars, {room.SpawnPoints.Count} spawn points, {room.Attempt} rerolls");
@@ -58,7 +61,7 @@ namespace SwarmRogue.EditorTools
         {
             if (room.IsFallback) yield return "fell back to the plain room";
             float size = Mathf.Max(room.Bounds.width, room.Bounds.height);
-            if (size < RoomShape.MinSize || size > RoomShape.MaxSize) yield return $"is {size:0.0} across";
+            if (size < RoomGeometry.MinSize || size > RoomGeometry.MaxSize) yield return $"is {size:0.0} across";
             if (room.Exits.Count < 2 || room.Exits.Count > 3) yield return $"has {room.Exits.Count} exits";
             if (RoomShape.Pillars.Count == 0) yield return "has no pillars";
             if (RoomShape.Crack.Count == 0) yield return "has no crack";
@@ -74,6 +77,17 @@ namespace SwarmRogue.EditorTools
                 Vector2 a = room.Outline[(i + 1) % n] - room.Outline[i], b = room.Outline[(i + 2) % n] - room.Outline[(i + 1) % n];
                 if (Vector2.Angle(a, b) > 40f) { yield return $"has a {Vector2.Angle(a, b):0} degree corner"; break; }
             }
+
+            // Corridors: they join the room at their own door and nowhere else.
+            foreach (var c in room.Shape.Passages)
+                for (float depth = 1.5f; depth <= RoomGeometry.Passage.Length; depth += 0.25f)
+                for (float side = -1.5f; side <= 1.5f; side += 0.5f)
+                {
+                    var q = c.Door + c.Out * depth + new Vector2(-c.Out.y, c.Out.x) * side;
+                    bool bad = room.Shape.OuterDistance(q.x, q.y) > 0f;
+                    foreach (var other in room.Shape.Passages) bad |= other != c && other.Contains(q.x, q.y);
+                    if (bad) { yield return "a corridor runs into something"; depth = side = 99f; }
+                }
 
             // Reachable: a separate fill, on a finer grid than the game's own, for a player-sized circle.
             var reached = Fill(room.PlayerStart, 0.25f, 0.5f);

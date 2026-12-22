@@ -42,11 +42,12 @@ namespace SwarmRogue
     {
         public const int MaxSeed = 1000000; // six digits, easy to read out loud
 
-        enum Stream { Layout = 1, Spawns = 2, Rewards = 3 }
+        enum Stream { Layout = 1, Spawns = 2, Rewards = 3, Doors = 4 }
 
         public readonly int Seed, Floor, Room;
         public readonly RandomStream Spawns;
         public readonly RandomStream Rewards;
+        public readonly RandomStream Doors;
 
         public RunRng(int seed, int floor = 1, int room = 1)
         {
@@ -55,6 +56,7 @@ namespace SwarmRogue
             Room = room;
             Spawns = Make(Stream.Spawns, 0);
             Rewards = Make(Stream.Rewards, 0);
+            Doors = Make(Stream.Doors, 0);
         }
 
         /// <summary>A fresh layout stream. If a layout turns out invalid, ask again with the next attempt number.</summary>

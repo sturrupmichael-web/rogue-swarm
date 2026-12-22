@@ -83,7 +83,7 @@ namespace SwarmRogue.EditorTools
             problems++;
             string kind = s.Split('|')[0];
             seen[kind] = seen.TryGetValue(kind, out int n) ? n + 1 : 1;
-            if (n == 0) File.AppendAllText("Logs/PlayChecks.txt", "PROBLEM: " + s + "\n");
+            if (n < 4) File.AppendAllText("Logs/PlayChecks.txt", "PROBLEM: " + s + "\n");
         }
 
         static void Check(bool ok, string what) { if (ok) Say("ok: " + what); else Problem(what); }
@@ -280,6 +280,7 @@ namespace SwarmRogue.EditorTools
                 Time.captureDeltaTime = 0f; // real time
                 G.Weapon.enabled = false;
                 G.Spawner.RoomBudget = Mathf.Max(1, count);
+                G.Spawner.MaxAlive = 400;
                 G.Spawner.WaveShare = 0f;
                 G.Spawner.SealSeconds = count == 0 ? 999f : 0.2f;
                 float start = Time.realtimeSinceStartup;
@@ -327,7 +328,7 @@ namespace SwarmRogue.EditorTools
             var cam = Camera.main.transform.position;
             d = RoomShape.Distance(cam);
             if (d < 0.3f) Problem($"camera in a wall during {during} | {d:0.00}, seed {G.Rng.Seed}");
-            if (cam.y > RoomBuilder.WallHeight - 0.5f || cam.y < WorldTerrain.Height(cam.x, cam.z) + 0.3f) Problem($"camera too high or low during {during} | {cam.y:0.0}");
+            if (cam.y > (RoomShape.Current.PassageAt(cam) != null ? RoomBuilder.DoorHeight - 0.3f : RoomBuilder.WallHeight - 0.5f) || cam.y < WorldTerrain.Height(cam.x, cam.z) + 0.3f) Problem($"camera too high or low during {during} | {cam.y:0.0}");
         }
 
         // ---------- Bot helpers ----------

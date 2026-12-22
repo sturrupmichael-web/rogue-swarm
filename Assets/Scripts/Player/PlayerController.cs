@@ -50,6 +50,7 @@ namespace SwarmRogue
         const float FallDepth = 2.2f;            // this far down a crack you are put back
         const float LedgeHelp = 0.35f;           // less far down than this you can still step out
         const float SafeFromCrack = 1f;
+        const float CorridorHeadroom = RoomBuilder.DoorHeight - 2.05f; // the player is 2 units tall
 
         public bool IsDashing => dashLeft > 0f;
         public bool IsSlamming { get; private set; }
@@ -93,6 +94,15 @@ namespace SwarmRogue
             lastSafe = p;
             transform.position = new Vector3(p.x, feet + 1f, p.z);
             feedback.StopTrail();
+        }
+
+        /// <summary>Carries the player over into the next room in the middle of whatever it is doing.</summary>
+        public void Warp(Vector3 to, Quaternion turn)
+        {
+            transform.SetPositionAndRotation(new Vector3(to.x, transform.position.y, to.z), turn * transform.rotation);
+            dashDir = turn * dashDir;
+            lastSafe = to;
+            feedback.ClearTrail();
         }
 
         void Update()
@@ -195,6 +205,11 @@ namespace SwarmRogue
             float gravity = IsSlamming ? 0f : Gravity;
             feet += (verticalSpeed - gravity * dt * 0.5f) * dt;
             verticalSpeed -= gravity * dt;
+            if (feet > floor + CorridorHeadroom && RoomShape.Current.PassageAt(p) != null) // bumped into a corridor's ceiling
+            {
+                feet = floor + CorridorHeadroom;
+                verticalSpeed = Mathf.Min(verticalSpeed, 0f);
+            }
 
             if (overCrack || IsFalling)
             {

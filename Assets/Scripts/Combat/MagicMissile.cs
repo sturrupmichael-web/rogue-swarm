@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace SwarmRogue
@@ -10,6 +11,8 @@ namespace SwarmRogue
         const float Lifetime = 3f;
         const float StartTurnRate = 4f;
         const float WallRadius = 0.1f;
+
+        static readonly List<MagicMissile> All = new List<MagicMissile>();
 
         Enemy target;
         int targetId;       // which spawn of that enemy: they are reused after death
@@ -39,6 +42,15 @@ namespace SwarmRogue
             go.SetActive(false);
             go.transform.localScale = Vector3.one * 0.3f;
             return go.AddComponent<MagicMissile>();
+        }
+
+        void OnEnable() => All.Add(this);
+        void OnDisable() => All.Remove(this);
+
+        /// <summary>Takes every missile out of the air, for a change of room.</summary>
+        public static void RemoveAll()
+        {
+            for (int i = All.Count - 1; i >= 0; i--) All[i].Remove();
         }
 
         void SetTarget(Enemy e)

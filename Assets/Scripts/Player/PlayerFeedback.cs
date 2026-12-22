@@ -55,6 +55,7 @@ namespace SwarmRogue
 
         public void StartTrail() { trail.Clear(); trail.emitting = true; }
         public void StopTrail() => trail.emitting = false;
+        public void ClearTrail() => trail.Clear();
         public void Hurt() => hurt = 1f;
         public void Land(float speed) => squash = Mathf.Max(squash, Mathf.Clamp01(speed / HardLanding) * MaxLandSquash);
 

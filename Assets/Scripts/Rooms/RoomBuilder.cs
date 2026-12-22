@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
+using Passage = SwarmRogue.RoomGeometry.Passage;
 
 namespace SwarmRogue
 {
@@ -16,7 +17,8 @@ namespace SwarmRogue
         const int MinPillars = 2, MaxPillars = 5;
         const float MinPillarRadius = 1.2f, MaxPillarRadius = 2.3f;
         const float PillarGap = 2.6f;                   // free space around every pillar
-        const float DoorWidth = 3.2f, DoorHeight = 3.4f;
+        public const float DoorHeight = 3.4f;
+        const int DoorHalf = 3;                         // outline points (half a unit apart) to each side of the middle
         const float DoorSpacing = 9f;                   // between any two doors
         const float EntranceSpacing = 14f;              // from the entrance to any exit
         const float StartFromEntrance = 6f;             // the player begins this far inside
@@ -30,6 +32,8 @@ namespace SwarmRogue
         static readonly Color WallColor = new Color(0.52f, 0.47f, 0.43f);
         static readonly Color PillarColor = new Color(0.60f, 0.53f, 0.45f);
         static readonly Color FrameColor = new Color(0.25f, 0.22f, 0.22f);
+        static readonly Color CorridorColor = new Color(0.36f, 0.33f, 0.31f);
+        static readonly Color GateColor = new Color(0.30f, 0.27f, 0.26f);
         static readonly Color ExitSealColor = new Color(0.75f, 0.18f, 0.12f);
         static readonly Color EntranceSealColor = new Color(0.25f, 0.35f, 0.55f);
         static readonly Color CrackRimColor = new Color(0.45f, 0.2f, 0.12f);
@@ -38,39 +42,52 @@ namespace SwarmRogue
 
         // ---------- Layout ----------
 
-        /// <summary>Rolls layouts until one passes every check. The same seed always ends on the same room.</summary>
+        /// <summary>
+        /// Rolls layouts until one passes every check. The same seed always ends on the same room.
+        /// Touches no Unity objects, so it can run on another thread.
+        /// </summary>
         public static Room Generate(RunRng rng)
         {
             for (int attempt = 0; attempt < MaxAttempts; attempt++)
             {
                 var stream = rng.Layout(attempt);
-                var room = TryLayout(stream, RoomShape.RollOutline(stream), true);
+                var shape = new RoomGeometry();
+                var room = TryLayout(stream, shape, shape.RollOutline(stream), true);
                 if (room == null) continue;
-                room.Seed = rng.Seed;
-                room.Attempt = attempt;
-                return room;
+                return Finish(room, rng, attempt);
             }
 
             Debug.LogError($"Rogue Swarm: seed {rng.Seed} gave no valid room in {MaxAttempts} tries. Using a plain round one.");
-            var fallback = TryLayout(rng.Layout(MaxAttempts), RoomShape.UseFallback(), false);
-            fallback.Seed = rng.Seed;
-            fallback.Attempt = MaxAttempts;
+            var plain = new RoomGeometry();
+            var fallback = TryLayout(rng.Layout(MaxAttempts), plain, plain.UseFallback(), false);
             fallback.IsFallback = true;
-            return fallback;
+            return Finish(fallback, rng, MaxAttempts);
         }
 
-        static Room TryLayout(RandomStream rng, List<Vector2> outline, bool strict)
+        static Room Finish(Room room, RunRng rng, int attempt)
+        {
+            room.Seed = rng.Seed;
+            room.Number = rng.Room;
+            room.Attempt = attempt;
+            WorldTerrain.Prepare(room);
+            return room;
+        }
+
+        static Room TryLayout(RandomStream rng, RoomGeometry shape, List<Vector2> outline, bool strict)
         {
             if (outline == null) return null;
-            var room = new Room { Outline = outline, Bounds = RoomShape.Bounds(outline) };
+            var room = new Room { Shape = shape, Outline = outline, Bounds = RoomGeometry.Bounds(outline) };
             if (!PlaceDoors(room, rng) && strict) return null;
+            var passages = new List<Passage> { PassageOf(room.Entrance) };
+            foreach (var d in room.Exits) passages.Add(PassageOf(d));
+            shape.SetPassages(passages);
             room.PlayerStart = room.Entrance.Position + room.Entrance.Inward * StartFromEntrance;
             if (!PlacePillars(room, rng) && strict) return null;
             if (!PlaceSpawnPoints(room, rng) && strict) return null;
             if (!PlaceCrack(room, rng) && strict) return null;
 
             // Flood-fill from the player: every door and spawn point must be reachable.
-            room.Flow = new FlowField(room.Bounds);
+            room.Flow = new FlowField(room.Bounds, shape);
             room.Flow.Rebuild(room.PlayerStart);
             if (!strict) return room;
             if (!room.Flow.CanReach(InFrontOf(room.Entrance))) return null;
@@ -90,13 +107,14 @@ namespace SwarmRogue
                 int i = rng.Range(0, room.Outline.Count);
                 var door = new RoomDoor { OutlineIndex = i, IsEntrance = !hasEntrance };
                 door.Position = At(room.Outline[i]);
-                door.Inward = RoomShape.Inward(door.Position.x, door.Position.z);
+                door.Inward = room.Shape.Inward(door.Position.x, door.Position.z);
 
                 // Fairly flat piece of wall, with open floor in front of it.
                 if (Vector3.Dot(door.Inward, InwardAt(room, i - 4)) < 0.88f || Vector3.Dot(door.Inward, InwardAt(room, i + 4)) < 0.88f) continue;
                 float free = door.IsEntrance ? StartFromEntrance + 6f : 7f;
-                if (RoomShape.Cast(door.Position + door.Inward * 1.5f, door.Inward, free, 0.6f) < free) continue;
+                if (room.Shape.Cast(door.Position + door.Inward * 1.5f, door.Inward, free, 0.6f) < free) continue;
 
+                if (!CorridorFits(room, door, hasEntrance)) continue;
                 if (!hasEntrance)
                 {
                     room.Entrance = door;
@@ -111,21 +129,52 @@ namespace SwarmRogue
             return room.Exits.Count >= 2;
         }
 
+        static Passage PassageOf(RoomDoor d) => new Passage
+        {
+            Door = new Vector2(d.Position.x, d.Position.z),
+            Out = new Vector2(-d.Inward.x, -d.Inward.z),
+        };
+
+        /// <summary>The corridor behind a door must not come out in another part of the room, or cross another corridor.</summary>
+        static bool CorridorFits(Room room, RoomDoor door, bool hasEntrance)
+        {
+            var side = new Vector3(door.Inward.z, 0f, -door.Inward.x);
+            for (float depth = 1.5f; depth <= Passage.Length + 1f; depth += 0.5f)
+            {
+                var middle = door.Position - door.Inward * depth;
+                for (int i = -1; i <= 1; i++)
+                {
+                    var p = middle + side * (i * (Passage.HalfWidth + 0.5f));
+                    if (room.Shape.OuterDistance(p.x, p.z) > -0.4f) return false;
+                }
+                if (hasEntrance && Crosses(room.Entrance, middle)) return false;
+                foreach (var d in room.Exits) if (Crosses(d, middle)) return false;
+            }
+            return true;
+
+            bool Crosses(RoomDoor other, Vector3 p)
+            {
+                for (float depth = 0f; depth <= Passage.Length + 1f; depth += 0.5f)
+                    if (Flat(other.Position - other.Inward * depth, p) < Passage.HalfWidth * 2f + 1.5f) return true;
+                return false;
+            }
+        }
+
         static bool PlacePillars(Room room, RandomStream rng)
         {
-            var pillars = new List<RoomShape.Pillar>();
+            var pillars = new List<RoomGeometry.Pillar>();
             int wanted = rng.Range(MinPillars, MaxPillars + 1);
             for (int tries = 0; tries < 200 && pillars.Count < wanted; tries++)
             {
                 float r = rng.Range(MinPillarRadius, MaxPillarRadius);
                 var p = RandomPoint(room, rng);
-                if (RoomShape.Distance(p) < r + PillarGap) continue;
+                if (room.Shape.Distance(p) < r + PillarGap) continue;
                 bool blocked = Flat(p, room.PlayerStart) < r + 4f || Flat(p, room.Entrance.Position) < r + 4f;
                 foreach (var d in room.Exits) blocked |= Flat(p, d.Position) < r + 4f;
                 foreach (var o in pillars) blocked |= Vector2.Distance(o.Center, new Vector2(p.x, p.z)) < r + o.Radius + PillarGap;
-                if (!blocked) pillars.Add(new RoomShape.Pillar { Center = new Vector2(p.x, p.z), Radius = r });
+                if (!blocked) pillars.Add(new RoomGeometry.Pillar { Center = new Vector2(p.x, p.z), Radius = r });
             }
-            RoomShape.SetPillars(pillars);
+            room.Shape.SetPillars(pillars);
             return pillars.Count >= MinPillars;
         }
 
@@ -134,7 +183,7 @@ namespace SwarmRogue
             for (int tries = 0; tries < 300 && room.SpawnPoints.Count < MaxSpawnPoints; tries++)
             {
                 var p = RandomPoint(room, rng);
-                if (RoomShape.Distance(p) < 1.6f || Flat(p, room.PlayerStart) < EnemySpawner.MinPlayerDistance) continue;
+                if (room.Shape.Distance(p) < 1.6f || Flat(p, room.PlayerStart) < EnemySpawner.MinPlayerDistance) continue;
                 bool crowded = false;
                 foreach (var o in room.SpawnPoints) crowded |= Flat(o, p) < SpawnPointSpacing;
                 if (!crowded) room.SpawnPoints.Add(p);
@@ -157,21 +206,21 @@ namespace SwarmRogue
                 float angle = rng.Range(0f, Mathf.PI), length = rng.Range(CrackMinLength, CrackMaxLength);
                 var along = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
                 var side = new Vector2(-along.y, along.x);
-                var points = new List<RoomShape.CrackPoint>();
+                var points = new List<RoomGeometry.CrackPoint>();
                 bool fits = true;
                 for (int i = 0; i < bends; i++)
                 {
                     float t = i / (bends - 1f) * 2f - 1f; // -1 to 1
                     var p = new Vector2(middle.x, middle.z) + along * (t * length / 2f) + side * rng.Range(-0.7f, 0.7f);
                     float half = Mathf.Lerp(CrackHalfWidth, 0.2f, t * t);
-                    points.Add(new RoomShape.CrackPoint { Position = p, HalfWidth = half });
+                    points.Add(new RoomGeometry.CrackPoint { Position = p, HalfWidth = half });
                     var at = At(p);
-                    fits &= RoomShape.Distance(at) >= half + CrackGap && Flat(at, room.PlayerStart) >= 4f && Flat(at, room.Entrance.Position) >= 4f;
+                    fits &= room.Shape.Distance(at) >= half + CrackGap && Flat(at, room.PlayerStart) >= 4f && Flat(at, room.Entrance.Position) >= 4f;
                     foreach (var d in room.Exits) fits &= Flat(at, d.Position) >= 4f;
                     foreach (var s in room.SpawnPoints) fits &= Flat(at, s) >= 3f;
                 }
                 if (!fits) continue;
-                RoomShape.SetCrack(points);
+                room.Shape.SetCrack(points);
                 return true;
             }
             return false;
@@ -186,13 +235,13 @@ namespace SwarmRogue
         static Vector3 InwardAt(Room room, int i)
         {
             var p = room.Outline[(i + room.Outline.Count) % room.Outline.Count];
-            return RoomShape.Inward(p.x, p.y);
+            return room.Shape.Inward(p.x, p.y);
         }
 
         // ---------- Visuals ----------
 
-        /// <summary>Builds everything you can see, under GameManager.RunRoot.</summary>
-        public static void BuildVisuals(Room room)
+        /// <summary>Builds everything you can see, under GameManager.RunRoot. RoomShape and WorldTerrain must already use this room.</summary>
+        public static RoomView BuildVisuals(Room room)
         {
             var root = new GameObject("Room").transform;
             root.SetParent(GameManager.RunRoot, false);
@@ -200,8 +249,19 @@ namespace SwarmRogue
             WorldTerrain.Build(root);
             BuildCeiling(root);
 
-            var walls = Prims.MakeMesh("Walls", Strip(room.Outline, true, 0f, WallHeight), WallColor, WallShade(), root);
-            walls.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off; // a closed room would be all shadow
+            // Walls: one ring above the doors, and below it a piece from each door to the next.
+            Wall(Strip(room.Outline, true, 0f, DoorHeight, WallHeight), root);
+            var indices = new List<int> { room.Entrance.OutlineIndex };
+            foreach (var d in room.Exits) indices.Add(d.OutlineIndex);
+            indices.Sort();
+            for (int i = 0; i < indices.Count; i++)
+            {
+                int start = indices[i] + DoorHalf;
+                int end = (i + 1 < indices.Count ? indices[i + 1] : indices[0] + room.Outline.Count) - DoorHalf;
+                var piece = new List<Vector2>();
+                for (int k = start; k <= end; k++) piece.Add(room.Outline[k % room.Outline.Count]);
+                Wall(Strip(piece, false, 0f, WallBottom, DoorHeight), root);
+            }
 
             foreach (var p in RoomShape.Pillars)
             {
@@ -212,7 +272,7 @@ namespace SwarmRogue
                     float a = -i * Mathf.PI * 2f / n; // clockwise, so the room is on the left here too
                     ring.Add(p.Center + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * p.Radius);
                 }
-                Prims.MakeMesh("Pillar", Strip(ring, true, 0f, WallHeight), PillarColor, WallShade(), root);
+                Prims.MakeMesh("Pillar", Strip(ring, true, 0f, WallBottom, WallHeight), PillarColor, WallShade(), root);
             }
 
             if (RoomShape.Crack.Count > 0)
@@ -222,20 +282,24 @@ namespace SwarmRogue
                 BuildCrack("Crack", 0f, 0.06f, CrackColor, root).sortingOrder = 2;
             }
 
-            BuildDoor(room, room.Entrance, root);
-            foreach (var d in room.Exits) BuildDoor(room, d, root);
+            var view = new RoomView { Root = root, Doors = new RoomView.Door[room.Exits.Count + 1] };
+            view.Doors[0] = BuildDoor(room, room.Entrance, root);
+            for (int i = 0; i < room.Exits.Count; i++) view.Doors[i + 1] = BuildDoor(room, room.Exits[i], root);
+            return view;
         }
 
-        static void BuildDoor(Room room, RoomDoor door, Transform root)
+        static void Wall(Mesh mesh, Transform root) =>
+            Prims.MakeMesh("Wall", mesh, WallColor, WallShade(), root).GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off; // a closed room would be all shadow
+
+        static RoomView.Door BuildDoor(Room room, RoomDoor door, Transform root)
         {
             var parent = new GameObject(door.IsEntrance ? "Entrance (sealed)" : "Exit (sealed)").transform;
             parent.SetParent(root, false);
 
             // The seal follows the curve of the wall, just in front of it.
-            int half = Mathf.RoundToInt(DoorWidth / 2f / 0.5f);
             var points = new List<Vector2>();
-            for (int i = -half; i <= half; i++) points.Add(room.Outline[(door.OutlineIndex + i + room.Outline.Count) % room.Outline.Count]);
-            var seal = Prims.MakeMesh("Seal", Strip(points, false, 0.08f, DoorHeight), Color.white, null, parent);
+            for (int i = -DoorHalf; i <= DoorHalf; i++) points.Add(room.Outline[(door.OutlineIndex + i + room.Outline.Count) % room.Outline.Count]);
+            var seal = Prims.MakeMesh("Seal", Strip(points, false, 0.08f, WallBottom, DoorHeight), Color.white, null, parent);
             Prims.SetGlow(seal.GetComponent<Renderer>(), door.IsEntrance ? EntranceSealColor : ExitSealColor);
 
             Vector3 a = At(points[0]), b = At(points[points.Count - 1]);
@@ -252,6 +316,76 @@ namespace SwarmRogue
             lintel.transform.SetPositionAndRotation((a + b) / 2f + Vector3.up * (floor + DoorHeight), along);
             lintel.transform.localScale = new Vector3(Vector3.Distance(a, b) + 0.4f, 0.45f, 0.5f);
             lintel.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+
+            // The corridor behind it. Both kinds look the same from inside, or the swap would show.
+            var corridor = new GameObject("Corridor").transform;
+            corridor.SetParent(parent, false);
+            corridor.SetPositionAndRotation(door.Position, Quaternion.LookRotation(-door.Inward));
+            Prims.MakeMesh("Walls", CorridorMesh(false), CorridorColor, null, corridor).GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+            var floorMesh = Prims.MakeMesh("Floor", CorridorMesh(true), CorridorColor, null, corridor).GetComponent<Renderer>();
+            floorMesh.shadowCastingMode = ShadowCastingMode.Off;
+            return new RoomView.Door
+            {
+                Seal = SlidingDoor.Add(seal, false),
+                NearGate = Gate(corridor, Passage.GateDepth, !door.IsEntrance),
+                FarGate = Gate(corridor, Passage.Length - Passage.GateDepth, false),
+            };
+        }
+
+        static SlidingDoor Gate(Transform corridor, float depth, bool open)
+        {
+            var holder = new GameObject("Gate");
+            holder.transform.SetParent(corridor, false);
+            holder.transform.localPosition = new Vector3(0f, 0f, depth);
+            var slab = Prims.Make(PrimitiveType.Cube, "Slab", GateColor, holder.transform);
+            slab.transform.localPosition = new Vector3(0f, DoorHeight / 2f, 0f);
+            slab.transform.localScale = new Vector3(Passage.HalfWidth * 2f, DoorHeight, 0.16f);
+            slab.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+            return SlidingDoor.Add(holder, open);
+        }
+
+        /// <summary>The inside of a corridor, along +z from the door: walls and ceiling, or just the floor.</summary>
+        static Mesh CorridorMesh(bool floor)
+        {
+            const float w = Passage.HalfWidth, h = DoorHeight, from = -0.3f, to = Passage.Length;
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d) // clockwise seen from inside
+            {
+                int n = verts.Count;
+                verts.AddRange(new[] { a, b, c, d });
+                tris.AddRange(new[] { n, n + 1, n + 2, n, n + 2, n + 3 });
+            }
+            if (floor) Quad(new Vector3(-w, 0.015f, from), new Vector3(-w, 0.015f, to), new Vector3(w, 0.015f, to), new Vector3(w, 0.015f, from));
+            else
+            {
+                Quad(new Vector3(-w, 0f, from), new Vector3(-w, h, from), new Vector3(-w, h, to), new Vector3(-w, 0f, to));
+                Quad(new Vector3(w, 0f, to), new Vector3(w, h, to), new Vector3(w, h, from), new Vector3(w, 0f, from));
+                Quad(new Vector3(-w, h, to), new Vector3(-w, h, from), new Vector3(w, h, from), new Vector3(w, h, to));
+            }
+            var mesh = new Mesh { name = "Corridor" };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>Floating text above a door that says what is behind it.</summary>
+        public static void BuildSign(RoomDoor door, DoorOffer offer, Transform root)
+        {
+            var go = new GameObject("DoorSign");
+            go.transform.SetParent(root, false);
+            go.transform.SetPositionAndRotation(door.Position + door.Inward * 0.5f + Vector3.up * (DoorHeight + 0.5f), Quaternion.LookRotation(-door.Inward));
+            var text = go.AddComponent<TextMesh>();
+            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.GetComponent<MeshRenderer>().sharedMaterial = text.font.material;
+            text.anchor = TextAnchor.LowerCenter;
+            text.alignment = TextAlignment.Center;
+            text.fontSize = 72;
+            text.characterSize = 0.07f;
+            text.color = offer.Color;
+            text.text = $"{offer.Type.ToString().ToUpper()}\n{offer.RewardText}\n{offer.DangerText}";
         }
 
         static Renderer BuildCrack(string name, float grow, float lift, Color color, Transform root)
@@ -310,7 +444,7 @@ namespace SwarmRogue
         /// Extrudes a line on the floor straight up into a wall, visible from the line's left side.
         /// Normals come from RoomShape, so curves are lit smoothly.
         /// </summary>
-        static Mesh Strip(List<Vector2> line, bool closed, float inset, float top)
+        static Mesh Strip(List<Vector2> line, bool closed, float inset, float bottom, float top)
         {
             int n = line.Count, columns = closed ? n + 1 : n;
             var verts = new Vector3[columns * 2];
@@ -321,11 +455,11 @@ namespace SwarmRogue
                 var p = line[i % n];
                 var inward = RoomShape.Inward(p.x, p.y);
                 float x = p.x + inward.x * inset, z = p.y + inward.z * inset;
-                verts[i * 2] = new Vector3(x, WallBottom, z);
+                verts[i * 2] = new Vector3(x, bottom, z);
                 verts[i * 2 + 1] = new Vector3(x, top, z);
                 normals[i * 2] = normals[i * 2 + 1] = inward;
-                uvs[i * 2] = new Vector2(i, 0f);
-                uvs[i * 2 + 1] = new Vector2(i, 1f);
+                uvs[i * 2] = new Vector2(i, Mathf.InverseLerp(WallBottom, WallHeight, bottom));
+                uvs[i * 2 + 1] = new Vector2(i, Mathf.InverseLerp(WallBottom, WallHeight, top));
             }
 
             var tris = new int[(columns - 1) * 6];
