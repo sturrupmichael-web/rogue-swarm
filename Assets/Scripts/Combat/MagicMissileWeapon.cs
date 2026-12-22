@@ -5,7 +5,7 @@ namespace SwarmRogue
 {
     /// <summary>
     /// Magic Missile (SRD 5.1): darts that always hit, 1d4+1 force damage each.
-    /// Casts automatically at the nearest enemies. Starting numbers come from the
+    /// Casts automatically at the nearest enemies it can see. Starting numbers come from the
     /// "Magic Missile" SpellData asset; level-up upgrades change the copies below.
     /// </summary>
     public class MagicMissileWeapon : MonoBehaviour
@@ -38,7 +38,7 @@ namespace SwarmRogue
             if (timer > 0f) return;
 
             var targets = NearestEnemies(Darts);
-            if (targets.Count == 0) return;
+            if (targets.Count == 0) { timer = 0.1f; return; } // nobody in sight: look again soon
             timer = Cooldown;
 
             var origin = transform.position + Vector3.up * 0.6f;
@@ -71,7 +71,8 @@ namespace SwarmRogue
             }
             candidates.Sort((a, b) => a.d2.CompareTo(b.d2));
             var result = new List<Enemy>(count);
-            for (int i = 0; i < candidates.Count && i < count; i++) result.Add(candidates[i].e);
+            for (int i = 0; i < candidates.Count && result.Count < count; i++)
+                if (RoomShape.LineOfSight(p, candidates[i].e.transform.position)) result.Add(candidates[i].e);
             return result;
         }
     }

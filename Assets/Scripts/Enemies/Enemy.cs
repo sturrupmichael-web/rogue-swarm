@@ -15,16 +15,42 @@ namespace SwarmRogue
         public float Hp;
         public bool IsDead => Hp <= 0f;
 
+        /// <summary>Goes up every time this object is reused, so a missile can tell its target was replaced.</summary>
+        public int SpawnId { get; private set; }
+
+        // Pathing state, owned by EnemySpawner.
+        [System.NonSerialized] public bool SeesPlayer;
+        [System.NonSerialized] public float NextLook;
+
         float punch;
+        Renderer body;
 
         public static Enemy Spawn(MonsterData def, Vector3 position, Transform parent)
         {
-            var go = Prims.Make(PrimitiveType.Capsule, def.DisplayName, def.Color, parent);
-            go.transform.localScale = Vector3.one * def.Scale;
-            go.transform.position = WorldTerrain.OnGround(position, def.Scale);
-            var e = go.AddComponent<Enemy>();
+            var e = GameManager.I.EnemyPool.Get();
+            var tr = e.transform;
+            tr.SetParent(parent, false);
+            tr.localScale = Vector3.one * def.Scale;
+            tr.SetPositionAndRotation(WorldTerrain.OnGround(position, def.Scale), Quaternion.identity);
+            e.name = def.DisplayName;
+            Prims.SetColor(e.body, def.Color);
             e.Def = def;
             e.Hp = def.Hp;
+            e.punch = 0f;
+            e.SeesPlayer = false;
+            e.NextLook = 0f;
+            e.SpawnId++;
+            e.gameObject.SetActive(true);
+            return e;
+        }
+
+        /// <summary>Builds a blank enemy for the pool. Spawn() fills everything in.</summary>
+        public static Enemy Create()
+        {
+            var go = Prims.Make(PrimitiveType.Capsule, "Enemy", Color.gray);
+            go.SetActive(false);
+            var e = go.AddComponent<Enemy>();
+            e.body = go.GetComponent<Renderer>();
             return e;
         }
 
@@ -38,9 +64,8 @@ namespace SwarmRogue
             punch = 1f;
             if (Hp <= 0f)
             {
-                if (GameManager.I != null) GameManager.I.OnEnemyKilled(this);
-                Destroy(gameObject);
-                gameObject.SetActive(false); // drop out of the list right away
+                GameManager.I.OnEnemyKilled(this);
+                GameManager.I.EnemyPool.Release(this); // drops out of the list right away
             }
         }
 

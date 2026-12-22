@@ -11,6 +11,7 @@ namespace SwarmRogue
         public float Hp;
         public float PickupRadius = 2.5f;
         public float HitRadius = 0.5f;
+        public float BodyRadius = 0.5f;         // how close it can get to a wall
         public float InvulnAfterHit = 0.5f;
 
         float invuln;
@@ -24,14 +25,11 @@ namespace SwarmRogue
             var m = GameInput.Move();
             float dt = Time.deltaTime;
             var dir = Quaternion.Euler(0f, TopDownCamera.Yaw, 0f) * new Vector3(m.x, 0f, m.y);
-            var p = transform.position + dir * MoveSpeed * dt;
+            var p = RoomShape.Move(transform.position, dir * MoveSpeed * dt, BodyRadius); // slides along walls
             if (dir.sqrMagnitude > 0.01f)
                 transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(dir), 1f - Mathf.Exp(-TurnSpeed * dt));
 
-            // Stay on the map and on top of the hills (capsule center is 1 unit above its feet).
-            float edge = WorldTerrain.HalfSize - 5f;
-            p.x = Mathf.Clamp(p.x, -edge, edge);
-            p.z = Mathf.Clamp(p.z, -edge, edge);
+            // Stay on top of the floor (capsule center is 1 unit above its feet).
             transform.position = WorldTerrain.OnGround(p, 1f);
 
             invuln -= dt;

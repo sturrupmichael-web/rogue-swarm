@@ -2,26 +2,47 @@
 
 A 3D swarm roguelite built in Unity 6 (URP), using monsters and spells from the D&D 5e SRD.
 
-## Phase 1: gray-box loop
+Design: [docs/DESIGN.md](docs/DESIGN.md). Plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 
-Press **Play** in any scene. `GameBootstrap` builds the whole test level in code, so there are no prefabs or scene setup yet.
+## Play it
 
-- **Move:** arrow keys (or WASD / gamepad left stick), relative to the camera
+Press **Play** in any scene. `GameBootstrap` builds everything in code, so there are no prefabs or scene setup yet.
+
+You start in one sealed, randomly generated dungeon room. After 2 seconds goblins arrive in groups, then the rest surge in at once. Beat all 30 to clear the room.
+
+- **Move:** WASD or arrow keys (or gamepad left stick), relative to the camera
 - **Look:** mouse (or gamepad right stick). Esc frees the mouse, click to grab it again
-- **Magic Missile** casts on its own at the nearest enemies
+- **Magic Missile** casts on its own at the nearest enemies you can see. Walls and pillars stop it
 - Pick up **XP gems**; on level-up, choose 1 of 3 upgrades (click, or press 1/2/3)
-- **R** restarts after you die
+- **R** after dying or clearing the room: play the same room again
+- **N** (or Select / View on a gamepad) at any time: rebuild with a new seed. This is a debug key
+
+The seed is on the HUD. The same seed always gives the same room.
+
+## How it works
+
 Scripts live in `Assets/Scripts/`.
 
-## Phase 2: SRD data layer
+- `Core/RunRng.cs`: all seeded randomness, with separate streams for layout, spawns and rewards. Damage dice are not seeded.
+- `Rooms/RoomShape.cs`: `Distance(x, z)` is the single source of truth for walls. Positive is inside, negative is in a wall. There are no physics colliders.
+- `Rooms/RoomBuilder.cs`: rolls a layout, checks every door can be reached, builds the walls, pillars and sealed doors.
+- `Rooms/FlowField.cs`: guides the swarm to the player around walls.
+- `Core/WorldTerrain.cs`: `Height(x, z)` is the floor height.
+- `Enemies/EnemySpawner.cs`: runs the room's fight and moves the whole swarm in one loop.
+- `Core/Pool.cs`: enemies, missiles and gems are reused instead of destroyed.
+
+Two checks are in the **Rogue Swarm** menu: **Check 20 Rooms** tests the generator, and **Play Test Bot** plays by itself for about 1.5 minutes, looks for anything crossing a wall or getting stuck, and measures frame time.
+
+## Monster and spell data
 
 Monsters and spells are data files you can edit in the Inspector, no code needed.
 
-- `Assets/Data/Monsters/` holds one file per monster: its SRD 5.1 stat block (CR, AC, hit dice, speed, attack and damage dice) plus gameplay numbers (move speed, size, color, XP, unlock time, spawn weight, boss flag). Max HP is the hit dice average, contact damage is the attack's average.
+- `Assets/Data/Monsters/` holds one file per monster: its SRD 5.1 stat block (CR, AC, hit dice, speed, attack and damage dice) plus gameplay numbers (move speed, size, color, XP). Max HP is the hit dice average, contact damage is the attack's average.
 - `Assets/Data/Spells/Magic Missile.asset` sets the spell's damage dice (1d4+1), cooldown, darts, range and speed.
-- `Assets/Resources/MonsterDatabase.asset` lists which monsters and spells the game uses. If it's missing, the game falls back to the built-in SRD numbers.
+- `Assets/Resources/MonsterDatabase.asset` lists the monsters and spells. If it's missing, the game falls back to the built-in SRD numbers.
 - Menu **Rogue Swarm > Generate SRD Assets** (re)creates the files. It also runs by itself the first time.
-- Monster lineup: Goblin (0:00), Kobold (1:00), Giant Rat (2:00), Wolf (3:00), Skeleton (4:00), Zombie (5:00), Orc (6:00), Hobgoblin (7:00), Gnoll (8:00), Bugbear (9:00). An **Ogre** boss arrives every 5 minutes, and a goblin ring-horde every 2 minutes.
+
+Right now a room only uses the database's **Horde Monster** (Goblin). The other ten (Kobold, Giant Rat, Wolf, Skeleton, Zombie, Orc, Hobgoblin, Gnoll, Bugbear, Ogre) are ready but don't appear yet, and their Unlock Time, Spawn Weight and Is Boss settings do nothing for now.
 
 **Add a monster:** in `Assets/Data/Monsters`, select one, press Ctrl+D to duplicate, rename it and edit its numbers. Then select `Assets/Resources/MonsterDatabase` and drag the new file into its Monsters list.
 

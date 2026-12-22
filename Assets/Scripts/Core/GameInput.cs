@@ -86,5 +86,16 @@ namespace SwarmRogue
             return Input.GetKeyDown(KeyCode.R);
 #endif
         }
+
+        /// <summary>Debug: rebuild with a new seed. N, or Select / View on a gamepad.</summary>
+        public static bool NewSeedPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return (Keyboard.current != null && Keyboard.current.nKey.wasPressedThisFrame)
+                || (Gamepad.current != null && Gamepad.current.selectButton.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.N);
+#endif
+        }
     }
 }

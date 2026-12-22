@@ -4,8 +4,8 @@ using UnityEngine;
 namespace SwarmRogue
 {
     /// <summary>
-    /// Owns the run: builds the world, tracks XP, levels, kills and time,
-    /// pauses for level-up choices, and handles game over and restart.
+    /// Owns the run: builds the room, tracks XP, levels, kills and time,
+    /// pauses for level-up choices, and handles room clear, game over and restart.
     /// </summary>
     public class GameManager : MonoBehaviour
     {
@@ -16,6 +16,17 @@ namespace SwarmRogue
 
         public PlayerController Player { get; private set; }
         public MagicMissileWeapon Weapon { get; private set; }
+        public EnemySpawner Spawner { get; private set; }
+
+        /// <summary>The seed the next run will use. Empty = pick a random one.</summary>
+        public static int? NextSeed;
+
+        public RunRng Rng { get; private set; }
+        public Room Room { get; private set; }
+
+        public Pool<Enemy> EnemyPool { get; private set; }
+        public Pool<MagicMissile> MissilePool { get; private set; }
+        public Pool<XpGem> GemPool { get; private set; }
 
         public int Level { get; private set; } = 1;
         public int Xp { get; private set; }
@@ -24,6 +35,7 @@ namespace SwarmRogue
         public float RunTime { get; private set; }
         public bool IsLevelingUp { get; private set; }
         public bool IsGameOver { get; private set; }
+        public bool IsRoomClear { get; private set; }
 
         int pendingLevelUps;
         List<Upgrade> choices = new List<Upgrade>();
@@ -33,6 +45,11 @@ namespace SwarmRogue
             I = this;
             Time.timeScale = 1f;
             RunRoot = new GameObject("Run").transform;
+            Rng = new RunRng(NextSeed ?? RunRng.NewSeed());
+            NextSeed = null;
+            EnemyPool = new Pool<Enemy>(Enemy.Create);
+            MissilePool = new Pool<MagicMissile>(MagicMissile.Create);
+            GemPool = new Pool<XpGem>(XpGem.Create);
             BuildWorld();
         }
 
@@ -43,23 +60,9 @@ namespace SwarmRogue
 
         void BuildWorld()
         {
-            // Ground: 300 x 300 units of rolling hills.
-            WorldTerrain.Build();
-
-            // Scattered rocks so you can feel yourself moving.
-            var rocks = new GameObject("Rocks").transform;
-            rocks.SetParent(RunRoot, false);
-            var rockColor = new Color(0.42f, 0.4f, 0.38f);
-            var rng = new System.Random(1234);
-            for (int i = 0; i < 250; i++)
-            {
-                var rock = Prims.Make(PrimitiveType.Cube, "Rock", rockColor, rocks);
-                float s = 0.4f + (float)rng.NextDouble() * 1.2f;
-                rock.transform.localScale = new Vector3(s, s * 0.6f, s);
-                var rp = new Vector3((float)rng.NextDouble() * 280f - 140f, 0f, (float)rng.NextDouble() * 280f - 140f);
-                rock.transform.position = WorldTerrain.OnGround(rp, s * 0.2f);
-                rock.transform.rotation = Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f);
-            }
+            Room = RoomBuilder.Generate(Rng);
+            WorldTerrain.SetRoom(Room);
+            RoomBuilder.BuildVisuals(Room);
 
             if (FindFirstObjectByType<Light>() == null)
             {
@@ -72,7 +75,7 @@ namespace SwarmRogue
 
             // Player: a blue capsule (the wizard) with a small "nose" showing which way it faces.
             var p = Prims.Make(PrimitiveType.Capsule, "Player", new Color(0.3f, 0.5f, 1f));
-            p.transform.position = WorldTerrain.OnGround(Vector3.zero, 1f);
+            p.transform.SetPositionAndRotation(WorldTerrain.OnGround(Room.PlayerStart, 1f), Quaternion.LookRotation(Room.Entrance.Inward));
             var nose = Prims.Make(PrimitiveType.Cube, "Nose", new Color(0.9f, 0.9f, 1f), p.transform);
             nose.transform.localPosition = new Vector3(0f, 0.4f, 0.5f);
             nose.transform.localScale = new Vector3(0.25f, 0.25f, 0.3f);
@@ -87,16 +90,18 @@ namespace SwarmRogue
             }
             var follow = cam.GetComponent<TopDownCamera>();
             if (follow == null) follow = cam.gameObject.AddComponent<TopDownCamera>();
-            follow.Target = p.transform;
+            follow.Follow(p.transform);
 
-            gameObject.AddComponent<EnemySpawner>();
+            Spawner = gameObject.AddComponent<EnemySpawner>();
         }
 
         void Update()
         {
+            if (GameInput.NewSeedPressed()) { Restart(RunRng.NewSeed()); return; }
+
             if (IsGameOver)
             {
-                if (GameInput.RestartPressed()) Restart();
+                if (GameInput.RestartPressed()) Restart(Rng.Seed);
                 return;
             }
 
@@ -104,6 +109,12 @@ namespace SwarmRogue
             {
                 int pick = GameInput.ChoicePressed();
                 if (pick >= 0 && pick < choices.Count) Choose(pick);
+                return;
+            }
+
+            if (IsRoomClear)
+            {
+                if (GameInput.RestartPressed()) Restart(Rng.Seed);
                 return;
             }
 
@@ -147,6 +158,14 @@ namespace SwarmRogue
             if (pendingLevelUps > 0) OpenLevelUp();
         }
 
+        /// <summary>The whole monster budget is dead: call in the gems and show the banner.</summary>
+        public void RoomClear()
+        {
+            if (IsRoomClear || IsGameOver) return;
+            IsRoomClear = true;
+            XpGem.CollectAll();
+        }
+
         public void GameOver()
         {
             IsGameOver = true;
@@ -155,18 +174,26 @@ namespace SwarmRogue
         }
 
         /// <summary>Wipes the run and builds a fresh one. Works in unsaved scenes too.</summary>
-        void Restart()
+        void Restart(int seed)
         {
             Time.timeScale = 1f;
-            if (RunRoot != null) Destroy(RunRoot.gameObject);
+            NextSeed = seed;
+            // Destroy only happens at the end of the frame, so switch the old run off first:
+            // it must not move, spawn or be found while the new one is being built.
+            if (RunRoot != null)
+            {
+                RunRoot.gameObject.SetActive(false);
+                Destroy(RunRoot.gameObject);
+            }
             RunRoot = null;
+            gameObject.SetActive(false);
             Destroy(gameObject);
             new GameObject("GameManager").AddComponent<GameManager>();
         }
 
         // ---------- Gray-box HUD (Unity IMGUI, no setup needed) ----------
 
-        GUIStyle label, big, button;
+        GUIStyle label, big, center, button;
 
         void OnGUI()
         {
@@ -180,6 +207,7 @@ namespace SwarmRogue
                 label = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold };
                 label.normal.textColor = Color.white;
                 big = new GUIStyle(label) { fontSize = 56, alignment = TextAnchor.MiddleCenter };
+                center = new GUIStyle(label) { alignment = TextAnchor.MiddleCenter };
                 button = new GUIStyle(GUI.skin.button) { fontSize = 26, wordWrap = true, alignment = TextAnchor.MiddleCenter };
             }
 
@@ -190,7 +218,14 @@ namespace SwarmRogue
             GUI.Label(new Rect(28, 28, 360, 32), $"HP {Mathf.CeilToInt(Player.Hp)} / {Mathf.CeilToInt(Player.MaxHp)}", label);
 
             int mins = (int)(RunTime / 60f), secs = (int)(RunTime % 60f);
-            GUI.Label(new Rect(20, 66, 600, 36), $"Level {Level}    Kills {Kills}    {mins:00}:{secs:00}    Enemies {Enemy.All.Count}", label);
+            GUI.Label(new Rect(20, 66, 600, 36), $"Level {Level}    Kills {Kills}    {mins:00}:{secs:00}    Enemies left {Spawner.Remaining}", label);
+            GUI.Label(new Rect(20, 98, 600, 36), $"Seed {Rng.Seed:000000}    {Spawner.Phase}", label);
+
+            if (IsRoomClear && !IsLevelingUp && !IsGameOver)
+            {
+                GUI.Label(new Rect(0, 200, w, 80), "ROOM CLEAR", big);
+                GUI.Label(new Rect(0, 280, w, 40), "R: same room again    N: new room", center);
+            }
 
             if (IsLevelingUp)
             {
@@ -210,9 +245,9 @@ namespace SwarmRogue
             {
                 Dim(w);
                 GUI.Label(new Rect(0, 300, w, 80), "YOU DIED", big);
-                GUI.Label(new Rect(0, 400, w, 60), $"Survived {mins:00}:{secs:00}  ·  Level {Level}  ·  {Kills} kills",
-                    new GUIStyle(label) { alignment = TextAnchor.MiddleCenter });
-                if (GUI.Button(new Rect(w / 2f - 160, 500, 320, 80), "Restart (R)", button)) Restart();
+                GUI.Label(new Rect(0, 400, w, 60), $"Survived {mins:00}:{secs:00}  ·  Level {Level}  ·  {Kills} kills", center);
+                if (GUI.Button(new Rect(w / 2f - 160, 500, 320, 80), "Restart (R)", button)) Restart(Rng.Seed);
+                GUI.Label(new Rect(0, 600, w, 40), "N: new room", center);
             }
         }
 

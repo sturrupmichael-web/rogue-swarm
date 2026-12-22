@@ -3,24 +3,44 @@ using UnityEngine;
 
 namespace SwarmRogue
 {
+    public enum RoomPhase { Sealed, Wave, Surge, Clear }
+
     /// <summary>
-    /// Spawns waves around the player, and moves the whole swarm each frame:
-    /// chase the player, push apart from neighbors (spatial hash), deal contact damage.
+    /// Runs the fight in one room: a short seal, a wave in groups, a surge with everything that is left,
+    /// then clear. The room ends when its monster budget is dead, never on a timer.
+    /// Also moves the whole swarm each frame: walk to the player around walls, push apart from
+    /// neighbors (spatial hash), stay out of walls, deal contact damage.
     /// </summary>
     public class EnemySpawner : MonoBehaviour
     {
-        public int MaxEnemies = 800;
-        public float SpawnRadiusMin = 22f;
-        public float SpawnRadiusMax = 28f;
-        public float StartRate = 0.3f;     // spawns per second at 0:00
-        public float RampSeconds = 120f;   // +1 spawn/sec every this many seconds
-        public float HordeInterval = 120f;
-        public float BossInterval = SrdCatalog.BossInterval;
+        public const float MinPlayerDistance = 10f; // nothing spawns closer to the player than this
+        public const float SpawnScatter = 1.2f;     // how far around a spawn point a group appears
+
+        public int RoomBudget = 30;          // a monster costs its XP value, and a goblin is worth 1
+        public float SealSeconds = 2f;       // quiet time before the first group
+        public float WaveShare = 0.6f;       // part of the budget that arrives in groups; the rest is the surge
+        public int GroupSize = 6;
+        public float GroupInterval = 5f;     // seconds between groups (sooner if everything is dead)
+        public int SurgeWhenAlive = 4;       // the surge starts once the wave is down to this many
+
+        static readonly Color SpawnPointColor = new Color(0.55f, 1f, 0.35f);
+
+        public RoomPhase Phase { get; private set; } = RoomPhase.Sealed;
+
+        /// <summary>Enemies still to beat in this room, spawned or not.</summary>
+        public int Remaining => Enemy.All.Count + budgetLeft / monsterCost;
 
         Transform root;
-        float spawnBudget;
-        float nextHorde;
-        float nextBoss;
+        MonsterData monster;
+        int monsterCost;
+        int budgetLeft;
+        int surgeBudget;
+        float timer;
+        readonly List<Vector3> usable = new List<Vector3>();
+        readonly List<Transform> glows = new List<Transform>();
+
+        const float LookInterval = 0.2f;     // how often each enemy checks if it can see the player
+        const float MaxPushPerFrame = 0.5f;  // crowd pressure can't shove anyone further than this
 
         // Spatial hash for crowd separation.
         const float CellSize = 1.5f;
@@ -32,8 +52,16 @@ namespace SwarmRogue
         {
             root = new GameObject("Enemies").transform;
             root.SetParent(GameManager.RunRoot, false);
-            nextHorde = HordeInterval;
-            nextBoss = BossInterval;
+            monster = MonsterDatabase.Get().GetHordeMonster();
+            monsterCost = Mathf.Max(1, monster.Xp);
+            budgetLeft = RoomBudget;
+
+            foreach (var p in GameManager.I.Room.SpawnPoints)
+            {
+                var disc = Prims.MakeGlow(PrimitiveType.Sphere, "SpawnPoint", SpawnPointColor, root);
+                disc.transform.position = WorldTerrain.OnGround(p, 0.02f);
+                glows.Add(disc.transform);
+            }
         }
 
         void Update()
@@ -43,90 +71,76 @@ namespace SwarmRogue
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
-            SpawnTick(gm, dt);
+            gm.Room.Flow.Tick(gm.Player.transform.position, dt);
+            PhaseTick(gm, dt);
+            PulseSpawnPoints();
             MoveSwarm(gm.Player, dt);
         }
 
-        void SpawnTick(GameManager gm, float dt)
+        void PhaseTick(GameManager gm, float dt)
         {
-            float t = gm.RunTime;
-            // Starts at ~0.3 spawns/sec and adds ~1/sec every two minutes
-            // (1:00 = 0.8/s, 3:00 = 1.8/s, 5:00 = 2.8/s).
-            float rate = StartRate + t / RampSeconds;
-            // How many can be alive at once also grows: 20 at the start, ~65 at 1:00, ~245 at 5:00.
-            int aliveCap = Mathf.Min(MaxEnemies, 20 + (int)(t * 0.75f));
-            spawnBudget += rate * dt;
-            while (spawnBudget >= 1f)
+            timer += dt;
+            int alive = Enemy.All.Count;
+            switch (Phase)
             {
-                spawnBudget -= 1f;
-                if (Enemy.All.Count >= aliveCap) { spawnBudget = 0f; break; }
-                var def = PickDef(t);
-                if (def == null) break;
-                Enemy.Spawn(def, RandomRingPoint(gm.Player.transform.position), root);
-            }
+                case RoomPhase.Sealed:
+                    if (timer < SealSeconds) return;
+                    // Read the public numbers here, so Inspector changes during the seal still count.
+                    budgetLeft = RoomBudget / monsterCost * monsterCost;
+                    surgeBudget = budgetLeft - Mathf.RoundToInt(budgetLeft * WaveShare / monsterCost) * monsterCost;
+                    Phase = RoomPhase.Wave;
+                    timer = GroupInterval;
+                    break;
 
-            if (t >= nextBoss)
-            {
-                nextBoss += BossInterval;
-                SpawnBosses(gm.Player.transform.position, 1 + (int)(t / 600f));
-            }
+                case RoomPhase.Wave:
+                    if (budgetLeft > surgeBudget)
+                    {
+                        if (timer < GroupInterval && alive > 0) return;
+                        timer = 0f;
+                        SpawnGroup(gm, Mathf.Min(GroupSize, (budgetLeft - surgeBudget) / monsterCost));
+                    }
+                    else if (alive <= SurgeWhenAlive)
+                    {
+                        Phase = RoomPhase.Surge;
+                        SpawnGroup(gm, budgetLeft / monsterCost);
+                    }
+                    break;
 
-            if (t >= nextHorde)
-            {
-                nextHorde += HordeInterval;
-                SpawnHorde(gm.Player.transform.position, 10 + (int)(t / 60f) * 4);
+                case RoomPhase.Surge:
+                    if (alive > 0) return;
+                    Phase = RoomPhase.Clear;
+                    foreach (var g in glows) g.gameObject.SetActive(false);
+                    gm.RoomClear();
+                    break;
             }
         }
 
-        /// <summary>A full circle of the horde monster (Goblins by default) closing in at once.</summary>
-        void SpawnHorde(Vector3 center, int count)
+        /// <summary>One group uses one spawn point; the surge is bigger than a group, so it uses all it can.</summary>
+        void SpawnGroup(GameManager gm, int count)
         {
-            var horde = MonsterDatabase.Get().GetHordeMonster();
-            if (horde == null) return;
-            for (int i = 0; i < count && Enemy.All.Count < MaxEnemies; i++)
+            var rng = gm.Rng.Spawns;
+            var player = gm.Player.transform.position;
+            usable.Clear();
+            foreach (var p in gm.Room.SpawnPoints)
+                if (Flat(p, player) >= MinPlayerDistance + SpawnScatter) usable.Add(p);
+            rng.Shuffle(usable);
+            int points = Phase == RoomPhase.Surge ? usable.Count : 1;
+            for (int i = 0; i < count; i++)
             {
-                float a = i * Mathf.PI * 2f / count;
-                var p = center + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * SpawnRadiusMin;
-                Enemy.Spawn(horde, p, root);
+                float a = rng.Range(0f, Mathf.PI * 2f), r = SpawnScatter * Mathf.Sqrt(rng.Value);
+                var p = usable[i % points] + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * r;
+                Enemy.Spawn(monster, RoomShape.PushInside(p, monster.Radius), root);
+                budgetLeft -= monsterCost;
             }
         }
 
-        /// <summary>A boss (Ogre) walks in from the edge of the ring, ignoring the alive cap.</summary>
-        void SpawnBosses(Vector3 center, int count)
+        void PulseSpawnPoints()
         {
-            foreach (var m in MonsterDatabase.Get().Monsters)
-            {
-                if (m == null || !m.IsBoss) continue;
-                for (int i = 0; i < count; i++)
-                    Enemy.Spawn(m, RandomRingPoint(center), root);
-            }
+            float s = 2f + 0.25f * Mathf.Sin(Time.time * 4f);
+            foreach (var g in glows) g.localScale = new Vector3(s, 0.12f, s);
         }
 
-        /// <summary>Weighted random pick among the unlocked, non-boss monsters.</summary>
-        MonsterData PickDef(float t)
-        {
-            var monsters = MonsterDatabase.Get().Monsters;
-            float total = 0f;
-            foreach (var d in monsters) if (Spawnable(d, t)) total += d.SpawnWeight;
-            if (total <= 0f) return MonsterDatabase.Get().GetHordeMonster();
-            float r = Random.value * total;
-            foreach (var d in monsters)
-            {
-                if (!Spawnable(d, t)) continue;
-                r -= d.SpawnWeight;
-                if (r <= 0f) return d;
-            }
-            return MonsterDatabase.Get().GetHordeMonster();
-        }
-
-        static bool Spawnable(MonsterData d, float t) => d != null && !d.IsBoss && t >= d.UnlockTime && d.SpawnWeight > 0f;
-
-        Vector3 RandomRingPoint(Vector3 center)
-        {
-            float a = Random.value * Mathf.PI * 2f;
-            float r = Random.Range(SpawnRadiusMin, SpawnRadiusMax);
-            return center + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * r;
-        }
+        static float Flat(Vector3 a, Vector3 b) => new Vector2(a.x - b.x, a.z - b.z).magnitude;
 
         static long Key(int cx, int cz) => ((long)cx << 32) ^ (uint)cz;
 
@@ -143,15 +157,23 @@ namespace SwarmRogue
 
             Vector3 pp = player.transform.position;
 
-            // 1. Chase the player.
+            // 1. Walk to the player: straight when it's in sight, otherwise along the flow field.
+            var flow = GameManager.I.Room.Flow;
+            float now = Time.time;
             for (int i = 0; i < n; i++)
             {
                 var e = all[i];
                 var p = e.transform.position;
-                var to = new Vector3(pp.x - p.x, 0f, pp.z - p.z);
-                float d = to.magnitude;
-                if (d > 0.001f) p += to / d * e.Def.MoveSpeed * dt;
-                pos[i] = p;
+                if (now >= e.NextLook)
+                {
+                    e.SeesPlayer = RoomShape.LineOfSight(p, pp, e.Def.Radius * 0.8f);
+                    e.NextLook = now + LookInterval * (0.75f + 0.5f * (i % 8) / 7f); // spread the checks over frames
+                }
+                var dir = new Vector3(pp.x - p.x, 0f, pp.z - p.z);
+                float d = dir.magnitude;
+                if (!e.SeesPlayer) dir = flow.Direction(p);
+                else if (d > 0.001f) dir /= d;
+                pos[i] = p + dir * e.Def.MoveSpeed * dt;
             }
 
             // 2. Build the spatial hash.
@@ -192,17 +214,22 @@ namespace SwarmRogue
                         j = next[j];
                     }
                 }
-                p += push * 0.5f;
-                p.y = WorldTerrain.Height(p.x, p.z) + e.Def.Scale; // walk over the hills
+                p += Vector3.ClampMagnitude(push * 0.5f, MaxPushPerFrame);
 
+                // Make the whole step at once, sliding along walls and pillars.
                 var tr = e.transform;
-                var face = new Vector3(pp.x - p.x, 0f, pp.z - p.z);
+                var old = tr.position;
+                p = RoomShape.Move(old, new Vector3(p.x - old.x, 0f, p.z - old.z), e.Def.Radius);
+                p.y = WorldTerrain.Height(p.x, p.z) + e.Def.Scale; // feet on the floor
                 tr.position = p;
+
+                var toPlayer = new Vector3(pp.x - p.x, 0f, pp.z - p.z);
+                var face = e.SeesPlayer ? toPlayer : flow.Direction(p);
                 if (face.sqrMagnitude > 0.0001f) tr.rotation = Quaternion.LookRotation(face);
                 e.TickPunch(dt);
 
                 float reach = e.Def.Radius + player.HitRadius;
-                if (face.sqrMagnitude < reach * reach) player.TakeDamage(e.Def.Damage);
+                if (toPlayer.sqrMagnitude < reach * reach) player.TakeDamage(e.Def.Damage);
             }
         }
     }

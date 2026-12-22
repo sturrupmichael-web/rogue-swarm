@@ -4,7 +4,8 @@ namespace SwarmRogue
 {
     /// <summary>
     /// Third-person orbit camera behind the player. Move the mouse to look around;
-    /// the player walks relative to where the camera faces. Never dips below the hills.
+    /// the player walks relative to where the camera faces. Never dips below the floor, and pulls in
+    /// when a wall or pillar is in the way, so it never leaves the room.
     /// Esc frees the mouse, click the game view to grab it again.
     /// (Class name kept so existing scenes still find it.)
     /// </summary>
@@ -22,15 +23,31 @@ namespace SwarmRogue
         public float MinPitch = -10f;
         public float MaxPitch = 60f;
         public float PositionSmooth = 14f;
+        public float WallRadius = 0.35f;     // keeps this far from walls
+        public float MinDistance = 3f;       // when squeezed closer than this, rise up and look down instead
+        public float ReturnSmooth = 5f;      // how quickly it backs out again once there is room
+
+        const float NearClip = 0.1f;         // small enough to never cut into a wall at WallRadius
 
         float pitch = 20f;
         bool userFreedMouse;
 
-        void Start()
+        // Smoothed copies, so walls can be checked against where the camera really is.
+        Vector3 smoothPivot;
+        float smoothYaw, smoothPitch, reach;
+
+        /// <summary>Starts following a new player from right behind it, without gliding over from the old one.</summary>
+        public void Follow(Transform target)
         {
-            if (Target == null) return;
-            Yaw = Target.eulerAngles.y;
-            Place(1f);
+            Target = target;
+            Yaw = target.eulerAngles.y;
+            pitch = 20f;
+            var cam = GetComponent<Camera>();
+            cam.nearClipPlane = NearClip;
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Color.black;
+            reach = float.MaxValue;
+            Place(1f, 1f);
         }
 
         void LateUpdate()
@@ -46,21 +63,33 @@ namespace SwarmRogue
                 pitch = Mathf.Clamp(pitch + (InvertY ? look.y : -look.y), MinPitch, MaxPitch);
             }
 
-            Place(1f - Mathf.Exp(-PositionSmooth * dt));
+            Place(1f - Mathf.Exp(-PositionSmooth * dt), 1f - Mathf.Exp(-ReturnSmooth * dt));
         }
 
-        void Place(float t)
+        void Place(float follow, float backOut)
         {
             var pivot = Target.position + Vector3.up * LookHeight;
-            var rot = Quaternion.Euler(pitch, Yaw, 0f);
-            var goal = pivot + rot * Vector3.back * Distance;
-            // Keep the camera above the ground when the player is in front of a hill.
-            float ground = WorldTerrain.Height(goal.x, goal.z) + 0.8f;
-            if (goal.y < ground) goal.y = ground;
+            smoothPivot = Vector3.Lerp(smoothPivot, pivot, follow);
+            smoothYaw = Mathf.LerpAngle(smoothYaw, Yaw, follow);
+            smoothPitch = Mathf.Lerp(smoothPitch, pitch, follow);
 
-            transform.position = Vector3.Lerp(transform.position, goal, t);
-            var dir = pivot - transform.position;
-            if (dir.sqrMagnitude > 0.001f) transform.rotation = Quaternion.LookRotation(dir, Vector3.up);
+            // The pivot trails the player a little, which could cut a corner: keep it inside too.
+            var center = RoomShape.PushInside(smoothPivot, WallRadius + 0.05f);
+
+            // How far back can it go before a wall? Pull in at once, back out gently.
+            var back = Quaternion.Euler(0f, smoothYaw, 0f) * Vector3.back;
+            float wanted = Mathf.Cos(smoothPitch * Mathf.Deg2Rad) * Distance;
+            float free = RoomShape.Cast(center, back, wanted, WallRadius);
+            reach = free < reach ? free : Mathf.Lerp(reach, free, backOut);
+
+            float up = Mathf.Sin(smoothPitch * Mathf.Deg2Rad) * Distance * (reach / wanted);
+            if (reach < MinDistance) up = Mathf.Max(up, Mathf.Sqrt(MinDistance * MinDistance - reach * reach));
+
+            var pos = center + back * reach + Vector3.up * up;
+            pos.y = Mathf.Max(pos.y, WorldTerrain.Height(pos.x, pos.z) + 0.8f);
+            transform.position = pos;
+            float lookDown = Mathf.Atan2(pos.y - center.y, Mathf.Max(reach, 0.01f)) * Mathf.Rad2Deg;
+            transform.rotation = Quaternion.Euler(lookDown, smoothYaw, 0f);
         }
 
         /// <summary>Grab the mouse during play; free it for menus, game over, or when the player presses Esc.</summary>

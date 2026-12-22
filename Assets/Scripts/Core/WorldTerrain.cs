@@ -3,51 +3,59 @@ using UnityEngine;
 namespace SwarmRogue
 {
     /// <summary>
-    /// Rolling hills for the gray-box. Height() is the single source of truth: the ground mesh,
-    /// the player, enemies, rocks and gems all ask it where the ground is.
+    /// The gently uneven floor of the room. Height() is the single source of truth: the floor mesh,
+    /// the player, enemies and gems all ask it where the ground is.
     /// </summary>
     public static class WorldTerrain
     {
-        public const float Size = 300f;          // world units, centered on 0,0
-        public const float HalfSize = Size / 2f;
-        const int Segments = 150;                // 2-unit grid
+        // Shape of the floor. Tweak these to make it flatter or rougher.
+        const float HillScale = 0.06f;           // lower = wider swells
+        const float HillHeight = 0.9f;           // highest to lowest point
+        const float BumpScale = 0.25f;
+        const float BumpHeight = 0.12f;
+        const float Margin = 2f;                 // floor continues this far behind the walls
+        const float Step = 1f;                   // size of the mesh grid
 
-        // Shape of the hills. Tweak these to change the landscape.
-        const float HillScale = 0.018f;          // lower = wider hills
-        const float HillHeight = 14f;            // tallest hill to deepest valley
-        const float BumpScale = 0.08f;
-        const float BumpHeight = 2.5f;
-        const float Seed = 37.2f;
+        /// <summary>The floor is a square of twice this size, centered on 0,0.</summary>
+        public static float HalfSize { get; private set; } = 25f;
+        static float seed = 37.2f;
+
+        /// <summary>Sizes the floor to a room and gives it that room's own bumps. Call before Height().</summary>
+        public static void SetRoom(Room room)
+        {
+            var b = room.Bounds;
+            HalfSize = Mathf.Ceil(Mathf.Max(b.xMax, -b.xMin, Mathf.Max(b.yMax, -b.yMin)) + Margin);
+            seed = 30f + room.Seed % 1000 * 0.37f;
+        }
 
         public static float Height(float x, float z)
         {
-            float hills = Mathf.PerlinNoise(x * HillScale + Seed, z * HillScale + Seed * 2f) - 0.5f;
-            float bumps = Mathf.PerlinNoise(x * BumpScale + Seed * 3f, z * BumpScale + Seed) - 0.5f;
+            float hills = Mathf.PerlinNoise(x * HillScale + seed, z * HillScale + seed * 2f) - 0.5f;
+            float bumps = Mathf.PerlinNoise(x * BumpScale + seed * 3f, z * BumpScale + seed) - 0.5f;
             return hills * HillHeight + bumps * BumpHeight;
         }
 
         public static Vector3 OnGround(Vector3 p, float lift = 0f) => new Vector3(p.x, Height(p.x, p.z) + lift, p.z);
 
-        /// <summary>Builds the ground mesh, colored by height (valleys dark green, hilltops brown/stone).</summary>
-        public static GameObject Build()
+        /// <summary>Builds the floor mesh, darker near walls and pillars.</summary>
+        public static GameObject Build(Transform parent)
         {
-            int n = Segments + 1;
+            int segments = Mathf.RoundToInt(HalfSize * 2f / Step), n = segments + 1;
             var verts = new Vector3[n * n];
             var uvs = new Vector2[n * n];
-            float step = Size / Segments;
             for (int iz = 0; iz < n; iz++)
             for (int ix = 0; ix < n; ix++)
             {
-                float x = -HalfSize + ix * step, z = -HalfSize + iz * step;
+                float x = -HalfSize + ix * Step, z = -HalfSize + iz * Step;
                 int i = iz * n + ix;
                 verts[i] = new Vector3(x, Height(x, z), z);
-                uvs[i] = new Vector2(ix / (float)Segments, iz / (float)Segments);
+                uvs[i] = new Vector2(ix / (float)segments, iz / (float)segments);
             }
 
-            var tris = new int[Segments * Segments * 6];
+            var tris = new int[segments * segments * 6];
             int t = 0;
-            for (int iz = 0; iz < Segments; iz++)
-            for (int ix = 0; ix < Segments; ix++)
+            for (int iz = 0; iz < segments; iz++)
+            for (int ix = 0; ix < segments; ix++)
             {
                 int a = iz * n + ix, b = a + 1, c = a + n, d = c + 1;
                 tris[t++] = a; tris[t++] = c; tris[t++] = b;
@@ -61,12 +69,7 @@ namespace SwarmRogue
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
 
-            var go = Prims.Make(PrimitiveType.Plane, "Ground", Color.white);
-            go.GetComponent<MeshFilter>().sharedMesh = mesh;
-            var r = go.GetComponent<MeshRenderer>();
-            r.sharedMaterial = new Material(r.sharedMaterial) { color = Color.white, mainTexture = ColorMap() };
-            r.receiveShadows = true;
-            return go;
+            return Prims.MakeMesh("Floor", mesh, Color.white, ColorMap(), parent);
         }
 
         static Texture2D ColorMap()
@@ -74,17 +77,15 @@ namespace SwarmRogue
             const int res = 256;
             var tex = new Texture2D(res, res, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             var px = new Color[res * res];
-            var low = new Color(0.17f, 0.26f, 0.14f);
-            var mid = new Color(0.27f, 0.36f, 0.2f);
-            var high = new Color(0.42f, 0.38f, 0.3f);
-            float half = HillHeight * 0.5f + BumpHeight * 0.5f;
+            var dark = new Color(0.16f, 0.15f, 0.15f);
+            var light = new Color(0.42f, 0.38f, 0.34f);
             for (int y = 0; y < res; y++)
             for (int x = 0; x < res; x++)
             {
-                float wx = -HalfSize + x / (res - 1f) * Size, wz = -HalfSize + y / (res - 1f) * Size;
-                float h = Mathf.InverseLerp(-half, half, Height(wx, wz));
-                var c = h < 0.5f ? Color.Lerp(low, mid, h * 2f) : Color.Lerp(mid, high, (h - 0.5f) * 2f);
-                float speckle = (Mathf.PerlinNoise(wx * 0.6f, wz * 0.6f) - 0.5f) * 0.06f;
+                float wx = -HalfSize + x / (res - 1f) * HalfSize * 2f, wz = -HalfSize + y / (res - 1f) * HalfSize * 2f;
+                var c = Color.Lerp(dark, light, Mathf.SmoothStep(0f, 1f, RoomShape.Distance(wx, wz) / 3f));
+                float speckle = (Mathf.PerlinNoise(wx * 0.6f + seed, wz * 0.6f) - 0.5f) * 0.12f
+                              + (Mathf.PerlinNoise(wx * 2.3f, wz * 2.3f + seed) - 0.5f) * 0.05f;
                 px[y * res + x] = new Color(c.r + speckle, c.g + speckle, c.b + speckle);
             }
             tex.SetPixels(px);

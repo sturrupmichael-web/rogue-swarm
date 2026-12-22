@@ -2,37 +2,60 @@ using UnityEngine;
 
 namespace SwarmRogue
 {
-    /// <summary>A homing dart. If its target dies first, it finds a new one nearby.</summary>
+    /// <summary>A homing dart. If its target dies first, it finds a new one nearby. Walls and pillars stop it.</summary>
     public class MagicMissile : MonoBehaviour
     {
         static readonly Color MissileColor = new Color(0.75f, 0.45f, 1f);
 
+        const float Lifetime = 3f;
+        const float StartTurnRate = 4f;
+        const float WallRadius = 0.1f;
+
         Enemy target;
+        int targetId;       // which spawn of that enemy: they are reused after death
         Vector3 velocity;
         float speed;
         float damage;
-        float life = 3f;
-        float turnRate = 4f;
+        float life;
+        float turnRate;
 
         public static void Spawn(Vector3 origin, Vector3 dir, Enemy target, float speed, float damage)
         {
-            var go = Prims.Make(PrimitiveType.Sphere, "MagicMissile", MissileColor);
-            go.transform.position = origin;
-            go.transform.localScale = Vector3.one * 0.3f;
-            var m = go.AddComponent<MagicMissile>();
-            m.target = target;
+            var m = GameManager.I.MissilePool.Get();
+            m.transform.position = origin;
+            m.SetTarget(target);
             m.speed = speed;
             m.velocity = dir * speed;
             m.damage = damage;
+            m.life = Lifetime;
+            m.turnRate = StartTurnRate;
+            m.gameObject.SetActive(true);
         }
+
+        /// <summary>Builds a blank missile for the pool. Spawn() fills everything in.</summary>
+        public static MagicMissile Create()
+        {
+            var go = Prims.Make(PrimitiveType.Sphere, "MagicMissile", MissileColor);
+            go.SetActive(false);
+            go.transform.localScale = Vector3.one * 0.3f;
+            return go.AddComponent<MagicMissile>();
+        }
+
+        void SetTarget(Enemy e)
+        {
+            target = e;
+            targetId = e != null ? e.SpawnId : 0;
+        }
+
+        void Remove() => GameManager.I.MissilePool.Release(this);
 
         void Update()
         {
             float dt = Time.deltaTime;
             life -= dt;
-            if (life <= 0f) { Destroy(gameObject); return; }
+            if (life <= 0f) { Remove(); return; }
 
-            if (target == null || target.IsDead) target = FindNearby(8f);
+            if (target == null || target.IsDead || target.SpawnId != targetId) SetTarget(FindNearby(8f));
 
             if (target != null)
             {
@@ -43,11 +66,15 @@ namespace SwarmRogue
                 if (aim.sqrMagnitude < 0.6f * 0.6f)
                 {
                     target.TakeDamage(damage);
-                    Destroy(gameObject);
+                    Remove();
                     return;
                 }
             }
-            transform.position += velocity * dt;
+
+            var from = transform.position;
+            var to = from + velocity * dt;
+            if (!RoomShape.LineOfSight(from, to, WallRadius)) { Remove(); return; }
+            transform.position = to;
         }
 
         Enemy FindNearby(float radius)
@@ -59,7 +86,7 @@ namespace SwarmRogue
             {
                 var o = e.transform.position - p;
                 float d2 = o.x * o.x + o.z * o.z;
-                if (d2 < bestD2) { bestD2 = d2; best = e; }
+                if (d2 < bestD2 && RoomShape.LineOfSight(p, e.transform.position)) { bestD2 = d2; best = e; }
             }
             return best;
         }

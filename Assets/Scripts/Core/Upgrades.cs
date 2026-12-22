@@ -13,6 +13,10 @@ namespace SwarmRogue
     /// <summary>The level-up pool. Phase 2 moves these into data files.</summary>
     public static class Upgrades
     {
+        // Hard limits, however many times an upgrade is picked. At the limit it leaves the pool.
+        public const float MinWeaponCooldown = 0.35f;
+        public const float MaxMoveSpeed = 9f;
+
         public static List<Upgrade> RollChoices(GameManager gm, int count)
         {
             var p = gm.Player;
@@ -21,10 +25,6 @@ namespace SwarmRogue
             {
                 new Upgrade { Name = "Empowered Evocation", Description = "+1 damage per dart",
                     Apply = () => w.DamageBonus += 1 },
-                new Upgrade { Name = "Quickened Spell", Description = "Cast Magic Missile 15% faster",
-                    Apply = () => w.Cooldown *= 0.85f },
-                new Upgrade { Name = "Fleet of Foot", Description = "+12% move speed",
-                    Apply = () => p.MoveSpeed *= 1.12f },
                 new Upgrade { Name = "Tough", Description = "+15 max HP and heal 15",
                     Apply = () => { p.MaxHp += 15; p.Heal(15); } },
                 new Upgrade { Name = "Mage Hand", Description = "+40% XP pickup range",
@@ -32,17 +32,18 @@ namespace SwarmRogue
                 new Upgrade { Name = "Second Wind", Description = "Heal to full",
                     Apply = () => p.Heal(p.MaxHp) },
             };
+            if (w.Cooldown > MinWeaponCooldown)
+                pool.Add(new Upgrade { Name = "Quickened Spell", Description = "Cast Magic Missile 15% faster",
+                    Apply = () => w.Cooldown = Math.Max(MinWeaponCooldown, w.Cooldown * 0.85f) });
+            if (p.MoveSpeed < MaxMoveSpeed)
+                pool.Add(new Upgrade { Name = "Fleet of Foot", Description = "+12% move speed",
+                    Apply = () => p.MoveSpeed = Math.Min(MaxMoveSpeed, p.MoveSpeed * 1.12f) });
             if (w.Darts < 12)
                 pool.Add(new Upgrade { Name = "Upcast Magic Missile", Description = "+1 dart per cast",
                     Apply = () => w.Darts += 1 });
 
             // Shuffle and take the first few.
-            var rng = new Random();
-            for (int i = pool.Count - 1; i > 0; i--)
-            {
-                int j = rng.Next(i + 1);
-                (pool[i], pool[j]) = (pool[j], pool[i]);
-            }
+            gm.Rng.Rewards.Shuffle(pool);
             return pool.GetRange(0, Math.Min(count, pool.Count));
         }
     }
