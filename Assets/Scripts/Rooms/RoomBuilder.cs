@@ -22,6 +22,9 @@ namespace SwarmRogue
         const float StartFromEntrance = 6f;             // the player begins this far inside
         const int MaxSpawnPoints = 6;
         const float SpawnPointSpacing = 7f;
+        const float CrackMinLength = 7f, CrackMaxLength = 10f;
+        const float CrackHalfWidth = 0.8f;              // in the middle; it narrows toward both ends
+        const float CrackGap = 2f;                      // free floor all around it, so enemies can walk past
         const int MaxAttempts = 200;
 
         static readonly Color WallColor = new Color(0.52f, 0.47f, 0.43f);
@@ -29,6 +32,8 @@ namespace SwarmRogue
         static readonly Color FrameColor = new Color(0.25f, 0.22f, 0.22f);
         static readonly Color ExitSealColor = new Color(0.75f, 0.18f, 0.12f);
         static readonly Color EntranceSealColor = new Color(0.25f, 0.35f, 0.55f);
+        static readonly Color CrackRimColor = new Color(0.45f, 0.2f, 0.12f);
+        static readonly Color CrackColor = new Color(0.01f, 0.01f, 0.015f);
         static readonly Color CeilingColor = new Color(0.03f, 0.03f, 0.04f);
 
         // ---------- Layout ----------
@@ -62,6 +67,7 @@ namespace SwarmRogue
             room.PlayerStart = room.Entrance.Position + room.Entrance.Inward * StartFromEntrance;
             if (!PlacePillars(room, rng) && strict) return null;
             if (!PlaceSpawnPoints(room, rng) && strict) return null;
+            if (!PlaceCrack(room, rng) && strict) return null;
 
             // Flood-fill from the player: every door and spawn point must be reachable.
             room.Flow = new FlowField(room.Bounds);
@@ -141,6 +147,36 @@ namespace SwarmRogue
             return widest >= 2f * (EnemySpawner.MinPlayerDistance + EnemySpawner.SpawnScatter);
         }
 
+        /// <summary>One jagged crack across open floor, with room to walk around both ends.</summary>
+        static bool PlaceCrack(Room room, RandomStream rng)
+        {
+            const int bends = 5;
+            for (int tries = 0; tries < 300; tries++)
+            {
+                var middle = RandomPoint(room, rng);
+                float angle = rng.Range(0f, Mathf.PI), length = rng.Range(CrackMinLength, CrackMaxLength);
+                var along = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                var side = new Vector2(-along.y, along.x);
+                var points = new List<RoomShape.CrackPoint>();
+                bool fits = true;
+                for (int i = 0; i < bends; i++)
+                {
+                    float t = i / (bends - 1f) * 2f - 1f; // -1 to 1
+                    var p = new Vector2(middle.x, middle.z) + along * (t * length / 2f) + side * rng.Range(-0.7f, 0.7f);
+                    float half = Mathf.Lerp(CrackHalfWidth, 0.2f, t * t);
+                    points.Add(new RoomShape.CrackPoint { Position = p, HalfWidth = half });
+                    var at = At(p);
+                    fits &= RoomShape.Distance(at) >= half + CrackGap && Flat(at, room.PlayerStart) >= 4f && Flat(at, room.Entrance.Position) >= 4f;
+                    foreach (var d in room.Exits) fits &= Flat(at, d.Position) >= 4f;
+                    foreach (var s in room.SpawnPoints) fits &= Flat(at, s) >= 3f;
+                }
+                if (!fits) continue;
+                RoomShape.SetCrack(points);
+                return true;
+            }
+            return false;
+        }
+
         static Vector3 RandomPoint(Room room, RandomStream rng) =>
             new Vector3(rng.Range(room.Bounds.xMin, room.Bounds.xMax), 0f, rng.Range(room.Bounds.yMin, room.Bounds.yMax));
 
@@ -179,6 +215,13 @@ namespace SwarmRogue
                 Prims.MakeMesh("Pillar", Strip(ring, true, 0f, WallHeight), PillarColor, WallShade(), root);
             }
 
+            if (RoomShape.Crack.Count > 0)
+            {
+                // A black shape just above the floor. Whoever sinks through it disappears, like in a real hole.
+                BuildCrack("CrackRim", 0.18f, 0.05f, CrackRimColor, root).sortingOrder = 1;
+                BuildCrack("Crack", 0f, 0.06f, CrackColor, root).sortingOrder = 2;
+            }
+
             BuildDoor(room, room.Entrance, root);
             foreach (var d in room.Exits) BuildDoor(room, d, root);
         }
@@ -209,6 +252,43 @@ namespace SwarmRogue
             lintel.transform.SetPositionAndRotation((a + b) / 2f + Vector3.up * (floor + DoorHeight), along);
             lintel.transform.localScale = new Vector3(Vector3.Distance(a, b) + 0.4f, 0.45f, 0.5f);
             lintel.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+        }
+
+        static Renderer BuildCrack(string name, float grow, float lift, Color color, Transform root)
+        {
+            const int perPiece = 8;
+            var crack = RoomShape.Crack;
+            var verts = new List<Vector3>();
+            var tris = new List<int>();
+            for (int i = 0; i < crack.Count - 1; i++)
+            for (int s = i == 0 ? 0 : 1; s <= perPiece; s++)
+            {
+                float t = s / (float)perPiece;
+                var p = Vector2.Lerp(crack[i].Position, crack[i + 1].Position, t);
+                // Turn gradually between pieces, so the edges don't fold over at a bend.
+                Vector2 here = Direction(i, i + 1), before = i > 0 ? Direction(i - 1, i) : here;
+                Vector2 after = i < crack.Count - 2 ? Direction(i + 1, i + 2) : here;
+                var dir = t < 0.5f ? Vector2.Lerp((before + here) / 2f, here, t * 2f) : Vector2.Lerp(here, (here + after) / 2f, t * 2f - 1f);
+                var side = new Vector2(-dir.y, dir.x).normalized * (Mathf.Lerp(crack[i].HalfWidth, crack[i + 1].HalfWidth, t) + grow);
+                foreach (var q in new[] { p + side, p, p - side }) verts.Add(WorldTerrain.OnGround(At(q), lift));
+                int n = verts.Count;
+                if (n < 6) continue;
+                foreach (int k in new[] { n - 6, n - 5 })
+                {
+                    tris.Add(k); tris.Add(k + 3); tris.Add(k + 4);
+                    tris.Add(k); tris.Add(k + 4); tris.Add(k + 1);
+                }
+            }
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            var r = Prims.MakeMesh(name, mesh, Color.white, null, root).GetComponent<Renderer>();
+            Prims.SetGlow(r, color);
+            return r;
+
+            Vector2 Direction(int a, int b) => (crack[b].Position - crack[a].Position).normalized;
         }
 
         static void BuildCeiling(Transform root)

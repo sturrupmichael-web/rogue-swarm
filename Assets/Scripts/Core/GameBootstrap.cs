@@ -15,6 +15,7 @@ namespace SwarmRogue
             SceneManager.sceneLoaded -= OnSceneLoaded;
             SceneManager.sceneLoaded += OnSceneLoaded;
             GameManager.NextSeed = null; // every press of Play is a new room
+            GameManager.EnemiesOff = false;
             Ensure();
         }
 

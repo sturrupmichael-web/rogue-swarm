@@ -11,6 +11,8 @@ namespace SwarmRogue
     /// The outline is merged circles and rounded rectangles bent by noise. That mix isn't a true distance,
     /// so once a room is chosen the real distance to its outline is stored on a grid, and Distance() reads that.
     /// Anything that keeps Distance at or above its own radius cannot touch a wall.
+    ///
+    /// Floor cracks are separate (CrackDistance): you can fly or jump over them, but whoever walks must avoid them.
     /// </summary>
     public static class RoomShape
     {
@@ -55,8 +57,16 @@ namespace SwarmRogue
             }
         }
 
+        /// <summary>One bend of a floor crack.</summary>
+        public struct CrackPoint
+        {
+            public Vector2 Position;
+            public float HalfWidth;
+        }
+
         static Blob[] blobs = new Blob[0];
         static Pillar[] pillars = new Pillar[0];
+        static CrackPoint[] crack = new CrackPoint[0];
         static Vector2 noise;
 
         // True distance to the outline, sampled every GridCell units.
@@ -67,6 +77,7 @@ namespace SwarmRogue
         static Vector2 gridMin;
 
         public static IReadOnlyList<Pillar> Pillars => pillars;
+        public static IReadOnlyList<CrackPoint> Crack => crack;
 
         // ---------- Queries ----------
 
@@ -84,6 +95,27 @@ namespace SwarmRogue
         }
 
         public static float Distance(Vector3 p) => Distance(p.x, p.z);
+
+        /// <summary>Distance to the floor crack. Negative = over the hole. Very large when the room has none.</summary>
+        public static float CrackDistance(float x, float z)
+        {
+            float best = 1000f;
+            for (int i = 0; i < crack.Length - 1; i++)
+            {
+                Vector2 a = crack[i].Position, ab = crack[i + 1].Position - a;
+                float px = x - a.x, pz = z - a.y;
+                float t = Mathf.Clamp01((px * ab.x + pz * ab.y) / (ab.x * ab.x + ab.y * ab.y));
+                float dx = px - ab.x * t, dz = pz - ab.y * t;
+                float d = Mathf.Sqrt(dx * dx + dz * dz) - Mathf.Lerp(crack[i].HalfWidth, crack[i + 1].HalfWidth, t);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        /// <summary>Distance for someone who has to stay on the floor: cracks count as walls.</summary>
+        public static float WalkDistance(float x, float z) => Mathf.Min(Distance(x, z), CrackDistance(x, z));
+
+        static float Room(float x, float z, bool walking) => walking ? WalkDistance(x, z) : Distance(x, z);
 
         /// <summary>The same, ignoring pillars.</summary>
         static float OuterDistance(float x, float z)
@@ -116,10 +148,10 @@ namespace SwarmRogue
         }
 
         /// <summary>Points straight away from the nearest wall. Not normalized.</summary>
-        static Vector2 Gradient(float x, float z)
+        static Vector2 Gradient(float x, float z, bool walking = false)
         {
             const float e = 0.05f;
-            return new Vector2(Distance(x + e, z) - Distance(x - e, z), Distance(x, z + e) - Distance(x, z - e)) / (2f * e);
+            return new Vector2(Room(x + e, z, walking) - Room(x - e, z, walking), Room(x, z + e, walking) - Room(x, z - e, walking)) / (2f * e);
         }
 
         /// <summary>Unit vector pointing from the nearest wall into the room.</summary>
@@ -129,14 +161,17 @@ namespace SwarmRogue
             return new Vector3(g.x, 0f, g.y);
         }
 
-        /// <summary>Pushes a circle back out of walls and pillars, by the shortest way. Leaves y alone.</summary>
-        public static Vector3 PushInside(Vector3 p, float radius)
+        /// <summary>
+        /// Pushes a circle back out of walls and pillars, by the shortest way. Leaves y alone.
+        /// Here and below, walking = true treats floor cracks as walls too.
+        /// </summary>
+        public static Vector3 PushInside(Vector3 p, float radius, bool walking = false)
         {
             for (int i = 0; i < 8; i++)
             {
-                float d = Distance(p.x, p.z);
+                float d = Room(p.x, p.z, walking);
                 if (d >= radius) break;
-                var g = Gradient(p.x, p.z);
+                var g = Gradient(p.x, p.z, walking);
                 float len = g.magnitude;
                 if (len < 1e-4f) break;
                 float move = (radius - d + 0.001f) / len;
@@ -150,7 +185,7 @@ namespace SwarmRogue
         /// Moves a circle and slides it along anything it hits. Long moves are cut into short steps,
         /// so nothing can skip through a wall however fast it goes or however long the frame took.
         /// </summary>
-        public static Vector3 Move(Vector3 from, Vector3 delta, float radius)
+        public static Vector3 Move(Vector3 from, Vector3 delta, float radius, bool walking = false)
         {
             float length = Mathf.Sqrt(delta.x * delta.x + delta.z * delta.z);
             int steps = Mathf.Max(1, Mathf.CeilToInt(length / MaxStep));
@@ -158,8 +193,8 @@ namespace SwarmRogue
             var p = from;
             for (int i = 0; i < steps; i++)
             {
-                var next = PushInside(p + step, radius);
-                if (Distance(next.x, next.z) < radius * 0.9f) break; // wedged: stay at the last good spot
+                var next = PushInside(p + step, radius, walking);
+                if (Room(next.x, next.z, walking) < radius * 0.9f) break; // wedged: stay at the last good spot
                 p = next;
             }
             p.y = from.y + delta.y;
@@ -167,7 +202,7 @@ namespace SwarmRogue
         }
 
         /// <summary>How far a circle can travel in a straight line before touching a wall, up to maxLength.</summary>
-        public static float Cast(Vector3 from, Vector3 direction, float maxLength, float radius)
+        public static float Cast(Vector3 from, Vector3 direction, float maxLength, float radius, bool walking = false)
         {
             float len = Mathf.Sqrt(direction.x * direction.x + direction.z * direction.z);
             if (len < 1e-5f || maxLength <= 0f) return 0f;
@@ -176,7 +211,7 @@ namespace SwarmRogue
             float t = 0f, safe = 0f;
             while (true)
             {
-                float room = Distance(from.x + dx * t, from.z + dz * t) - radius;
+                float room = Room(from.x + dx * t, from.z + dz * t, walking) - radius;
                 if (room < 0f) return safe;
                 safe = t;
                 if (t >= maxLength) return maxLength;
@@ -185,11 +220,11 @@ namespace SwarmRogue
         }
 
         /// <summary>True when no wall or pillar is between two points, for something this wide.</summary>
-        public static bool LineOfSight(Vector3 a, Vector3 b, float radius = 0.05f)
+        public static bool LineOfSight(Vector3 a, Vector3 b, float radius = 0.05f, bool walking = false)
         {
             var d = b - a;
             float len = Mathf.Sqrt(d.x * d.x + d.z * d.z);
-            return len < 1e-4f || Cast(a, d, len, radius) >= len;
+            return len < 1e-4f || Cast(a, d, len, radius, walking) >= len;
         }
 
         // ---------- Generation (called by RoomBuilder) ----------
@@ -201,6 +236,7 @@ namespace SwarmRogue
         public static List<Vector2> RollOutline(RandomStream rng)
         {
             pillars = new Pillar[0];
+            crack = new CrackPoint[0];
             noise = new Vector2(rng.Range(10f, 900f), rng.Range(10f, 900f));
             blobs = new Blob[rng.Range(2, 5)];
             for (int i = 0; i < blobs.Length; i++)
@@ -279,11 +315,13 @@ namespace SwarmRogue
         }
 
         public static void SetPillars(List<Pillar> list) => pillars = list.ToArray();
+        public static void SetCrack(List<CrackPoint> list) => crack = list.ToArray();
 
         /// <summary>A plain round room, in case every roll fails. Should never be needed.</summary>
         public static List<Vector2> UseFallback()
         {
             pillars = new Pillar[0];
+            crack = new CrackPoint[0];
             blobs = new[] { new Blob { IsCircle = true, Radius = 20f, Cos = 1f } };
             var loop = OutlineTracer.Trace(RawShape, SearchArea());
             StoreDistances(loop);

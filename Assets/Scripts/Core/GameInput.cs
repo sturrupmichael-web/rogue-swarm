@@ -28,6 +28,68 @@ namespace SwarmRogue
 #endif
         }
 
+        /// <summary>Space, or the south button (A / Cross).</summary>
+        public static bool JumpPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
+                || (Gamepad.current != null && Gamepad.current.buttonSouth.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.Space);
+#endif
+        }
+
+        /// <summary>Shift, or the right trigger. In the air this is the slam.</summary>
+        public static bool DashPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var k = Keyboard.current;
+            return (k != null && (k.leftShiftKey.wasPressedThisFrame || k.rightShiftKey.wasPressedThisFrame))
+                || (Gamepad.current != null && Gamepad.current.rightTrigger.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift);
+#endif
+        }
+
+        /// <summary>-1 or 1 when moving left or right in a menu this frame: arrow keys, d-pad or left stick.</summary>
+        public static int MenuMove()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var k = Keyboard.current;
+            var g = Gamepad.current;
+            bool left = (k != null && k.leftArrowKey.wasPressedThisFrame)
+                || (g != null && (g.dpad.left.wasPressedThisFrame || g.leftStick.left.wasPressedThisFrame));
+            bool right = (k != null && k.rightArrowKey.wasPressedThisFrame)
+                || (g != null && (g.dpad.right.wasPressedThisFrame || g.leftStick.right.wasPressedThisFrame));
+#else
+            bool left = Input.GetKeyDown(KeyCode.LeftArrow), right = Input.GetKeyDown(KeyCode.RightArrow);
+#endif
+            return (right ? 1 : 0) - (left ? 1 : 0);
+        }
+
+        /// <summary>Enter, or the south button (A / Cross).</summary>
+        public static bool ConfirmPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            var k = Keyboard.current;
+            return (k != null && (k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame))
+                || (Gamepad.current != null && Gamepad.current.buttonSouth.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.Return);
+#endif
+        }
+
+        /// <summary>Debug: enemies on or off. F1, or d-pad down.</summary>
+        public static bool ToggleEnemiesPressed()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return (Keyboard.current != null && Keyboard.current.f1Key.wasPressedThisFrame)
+                || (Gamepad.current != null && Gamepad.current.dpad.down.wasPressedThisFrame);
+#else
+            return Input.GetKeyDown(KeyCode.F1);
+#endif
+        }
+
         /// <summary>Camera look this frame in degrees (mouse, or right stick on a gamepad). x = yaw, y = pitch.</summary>
         public static Vector2 Look(float mouseSensitivity, float stickDegreesPerSecond)
         {
@@ -78,10 +140,12 @@ namespace SwarmRogue
 #endif
         }
 
+        /// <summary>R, or Start / Menu on a gamepad.</summary>
         public static bool RestartPressed()
         {
 #if ENABLE_INPUT_SYSTEM
-            return Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame;
+            return (Keyboard.current != null && Keyboard.current.rKey.wasPressedThisFrame)
+                || (Gamepad.current != null && Gamepad.current.startButton.wasPressedThisFrame);
 #else
             return Input.GetKeyDown(KeyCode.R);
 #endif

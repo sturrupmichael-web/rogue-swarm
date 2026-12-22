@@ -16,7 +16,7 @@ namespace SwarmRogue.EditorTools
     /// checking that nothing crosses a wall, the swarm never gets stuck, and restart works.
     /// Then measures the frame time with 200 enemies. Results go to the Console and Logs/PlayChecks.txt.
     /// </summary>
-    public static class PlayChecks
+    public static partial class PlayChecks
     {
         static IEnumerator script;
         static int lastFrame;
@@ -32,17 +32,19 @@ namespace SwarmRogue.EditorTools
         static PlayerController P => G.Player;
 
         [MenuItem("Rogue Swarm/Play Test Bot")]
-        static void RunFromMenu() { exitWhenDone = false; Begin(); }
-        public static void RunFromCommandLine() { exitWhenDone = true; Begin(); }
+        static void RunFromMenu() { exitWhenDone = false; Begin(Rooms); }
+        public static void RunFromCommandLine() { exitWhenDone = true; Begin(Rooms); }
 
-        static void Begin()
+        static IEnumerator[] Rooms() => new[] { Screenshots(), FullFights(), WallRunning(), Surround(), GameOverAndRestart(), FrameTime() };
+
+        static void Begin(Func<IEnumerator[]> parts)
         {
             File.WriteAllText("Logs/PlayChecks.txt", "");
             problems = 0;
             seen.Clear();
             lastFrame = -1;
             random = new System.Random(7);
-            script = Script();
+            script = Script(parts);
             Application.logMessageReceived += OnLog;
             EditorApplication.update += Step;
             EditorApplication.EnterPlaymode();
@@ -88,7 +90,7 @@ namespace SwarmRogue.EditorTools
 
         // ---------- What the bot does ----------
 
-        static IEnumerator Script()
+        static IEnumerator Script(Func<IEnumerator[]> parts)
         {
             // These outlive Play mode, so put them back afterwards.
             int vSync = QualitySettings.vSyncCount;
@@ -112,7 +114,7 @@ namespace SwarmRogue.EditorTools
             keys.MakeCurrent();
             yield return null;
 
-            foreach (var part in new[] { Screenshots(), FullFights(), WallRunning(), Surround(), GameOverAndRestart(), FrameTime() })
+            foreach (var part in parts())
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 while (part.MoveNext()) yield return null;
@@ -239,7 +241,7 @@ namespace SwarmRogue.EditorTools
                 var from = G.Room.SpawnPoints[0];
                 var hide = new Vector3(c.Center.x, 0f, c.Center.y);
                 hide += (hide - new Vector3(from.x, 0f, from.z)).normalized * (c.Radius + 0.7f);
-                P.transform.position = WorldTerrain.OnGround(RoomShape.PushInside(hide, 0.5f), 1f);
+                P.Teleport(RoomShape.PushInside(hide, 0.5f));
                 for (int f = 0; f < 30 * 24; f++) { P.Hp = P.MaxHp; Rules("surround"); yield return null; }
                 foreach (var e in Enemy.All)
                 {
@@ -312,6 +314,8 @@ namespace SwarmRogue.EditorTools
             {
                 d = RoomShape.Distance(e.transform.position);
                 if (d < e.Def.Radius * 0.89f) Problem($"enemy in a wall during {during} | {d:0.00}, seed {G.Rng.Seed}");
+                d = RoomShape.CrackDistance(e.transform.position.x, e.transform.position.z);
+                if (d < e.Def.Radius * 0.89f) Problem($"enemy over the crack during {during} | {d:0.00}, seed {G.Rng.Seed}");
             }
             if (Time.frameCount % 3 == 0)
             {

@@ -11,11 +11,17 @@ Press **Play** in any scene. `GameBootstrap` builds everything in code, so there
 You start in one sealed, randomly generated dungeon room. After 2 seconds goblins arrive in groups, then the rest surge in at once. Beat all 30 to clear the room.
 
 - **Move:** WASD or arrow keys (or gamepad left stick), relative to the camera
+- **Jump:** Space (or A / Cross). Clears goblins and floor cracks, but not orcs
+- **Dash:** Shift (or right trigger). 5 units through enemies without taking damage. 2 charges, 2.5 seconds each
+- **Slam:** dash while in the air. Drops you fast and knocks nearby enemies back
+- **Perfect dodge:** dash just before a hit lands. Slows time and gives the charge back, at most once every 3 seconds
+- **Cracks:** falling in costs 5 HP and puts you back on the last safe spot
 - **Look:** mouse (or gamepad right stick). Esc frees the mouse, click to grab it again
 - **Magic Missile** casts on its own at the nearest enemies you can see. Walls and pillars stop it
-- Pick up **XP gems**; on level-up, choose 1 of 3 upgrades (click, or press 1/2/3)
-- **R** after dying or clearing the room: play the same room again
+- Pick up **XP gems**; on level-up, choose 1 of 3 upgrades (click, press 1/2/3, or left / right and A on a gamepad)
+- **R** (or Start / Menu) after dying or clearing the room: play the same room again
 - **N** (or Select / View on a gamepad) at any time: rebuild with a new seed. This is a debug key
+- **F1** (or d-pad down): turn enemies off or on, to just move around. Also a debug key
 
 The seed is on the HUD. The same seed always gives the same room.
 
@@ -24,14 +30,16 @@ The seed is on the HUD. The same seed always gives the same room.
 Scripts live in `Assets/Scripts/`.
 
 - `Core/RunRng.cs`: all seeded randomness, with separate streams for layout, spawns and rewards. Damage dice are not seeded.
-- `Rooms/RoomShape.cs`: `Distance(x, z)` is the single source of truth for walls. Positive is inside, negative is in a wall. There are no physics colliders.
+- `Rooms/RoomShape.cs`: `Distance(x, z)` is the single source of truth for walls. Positive is inside, negative is in a wall. `CrackDistance` does the same for floor cracks. There are no physics colliders.
 - `Rooms/RoomBuilder.cs`: rolls a layout, checks every door can be reached, builds the walls, pillars and sealed doors.
 - `Rooms/FlowField.cs`: guides the swarm to the player around walls.
 - `Core/WorldTerrain.cs`: `Height(x, z)` is the floor height.
 - `Enemies/EnemySpawner.cs`: runs the room's fight and moves the whole swarm in one loop.
+- `Player/PlayerController.cs`: running, jump, dash, slam, falls and hits, with all the movement numbers at the top.
+- `Core/TimeControl.cs`: the only place that changes `Time.timeScale`. Use it for anything that pauses or slows the game.
 - `Core/Pool.cs`: enemies, missiles and gems are reused instead of destroyed.
 
-Two checks are in the **Rogue Swarm** menu: **Check 20 Rooms** tests the generator, and **Play Test Bot** plays by itself for about 1.5 minutes, looks for anything crossing a wall or getting stuck, and measures frame time.
+Three checks are in the **Rogue Swarm** menu: **Check 20 Rooms** tests the generator, and **Play Test Bot** plays by itself for about 1.5 minutes, looks for anything crossing a wall or getting stuck, and measures frame time. **Movement Test Bot** tries every move on keyboard and gamepad in about 30 seconds.
 
 ## Monster and spell data
 

@@ -21,6 +21,7 @@ namespace SwarmRogue
         // Pathing state, owned by EnemySpawner.
         [System.NonSerialized] public bool SeesPlayer;
         [System.NonSerialized] public float NextLook;
+        [System.NonSerialized] public Vector3 Knock;   // sliding velocity after a slam
 
         float punch;
         Renderer body;
@@ -39,6 +40,7 @@ namespace SwarmRogue
             e.punch = 0f;
             e.SeesPlayer = false;
             e.NextLook = 0f;
+            e.Knock = Vector3.zero;
             e.SpawnId++;
             e.gameObject.SetActive(true);
             return e;

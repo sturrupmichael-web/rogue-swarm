@@ -4,7 +4,7 @@ using UnityEngine;
 namespace SwarmRogue
 {
     /// <summary>
-    /// Shows the whole swarm the way to the player around walls and pillars. One search from the player
+    /// Shows the whole swarm the way to the player around walls, pillars and floor cracks. One search from the player
     /// covers every 1-unit cell of the room, so the cost barely grows with the number of enemies.
     /// </summary>
     public sealed class FlowField
@@ -14,6 +14,7 @@ namespace SwarmRogue
         const float Clearance = 0.55f;              // cells closer than this to a wall count as blocked
         const float RoomyClearance = 1.3f;          // cells closer than this cost extra, so paths swing wide around pillars
         const int Straight = 10, Diagonal = 14, TightPenalty = 8;
+        const float ArriveRadius = 1.6f;            // thinner than any pillar or full-width crack plus a body
         const int Unreached = int.MaxValue;
 
         static readonly int[] StepX = { 1, -1, 0, 0, 1, 1, -1, -1 };
@@ -27,6 +28,7 @@ namespace SwarmRogue
         readonly Vector2[] dir;
         readonly List<int>[] buckets = new List<int>[Diagonal + TightPenalty + 1]; // circular queue, indexed by cost
         float timer;
+        Vector3 goal;
 
         public FlowField(Rect room)
         {
@@ -42,7 +44,7 @@ namespace SwarmRogue
             for (int i = 0; i < open.Length; i++)
             {
                 var c = Center(i);
-                float d = RoomShape.Distance(c.x, c.y);
+                float d = RoomShape.WalkDistance(c.x, c.y);
                 open[i] = d >= Clearance;
                 extra[i] = d < RoomyClearance ? TightPenalty : 0;
                 cost[i] = Unreached;
@@ -61,6 +63,7 @@ namespace SwarmRogue
         public void Rebuild(Vector3 target)
         {
             for (int i = 0; i < cost.Length; i++) cost[i] = Unreached;
+            goal = target;
             int start = NearestCell(target, false);
             if (start < 0) return;
 
@@ -102,6 +105,10 @@ namespace SwarmRogue
         /// <summary>Which way to walk from here to reach the target. Blends the nearest cells for smooth turns.</summary>
         public Vector3 Direction(Vector3 p)
         {
+            // Right next to the target the cells are too coarse, for example when it stands on the edge of a crack.
+            var last = new Vector3(goal.x - p.x, 0f, goal.z - p.z);
+            if (last.sqrMagnitude < ArriveRadius * ArriveRadius) return last.normalized;
+
             float fx = (p.x - originX) / Cell - 0.5f, fz = (p.z - originZ) / Cell - 0.5f;
             int ix = Mathf.FloorToInt(fx), iz = Mathf.FloorToInt(fz);
             float tx = fx - ix, tz = fz - iz;

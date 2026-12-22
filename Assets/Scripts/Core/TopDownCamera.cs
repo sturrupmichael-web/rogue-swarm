@@ -25,6 +25,8 @@ namespace SwarmRogue
         public float PositionSmooth = 14f;
         public float WallRadius = 0.35f;     // keeps this far from walls
         public float MinDistance = 3f;       // when squeezed closer than this, rise up and look down instead
+        public float FieldOfView = 60f;
+        public float DashWiden = 7f;         // extra degrees of view during a dash
         public float ReturnSmooth = 5f;      // how quickly it backs out again once there is room
 
         const float NearClip = 0.1f;         // small enough to never cut into a wall at WallRadius
@@ -34,6 +36,7 @@ namespace SwarmRogue
 
         // Smoothed copies, so walls can be checked against where the camera really is.
         Vector3 smoothPivot;
+        Camera cam;
         float smoothYaw, smoothPitch, reach;
 
         /// <summary>Starts following a new player from right behind it, without gliding over from the old one.</summary>
@@ -42,8 +45,9 @@ namespace SwarmRogue
             Target = target;
             Yaw = target.eulerAngles.y;
             pitch = 20f;
-            var cam = GetComponent<Camera>();
+            cam = GetComponent<Camera>();
             cam.nearClipPlane = NearClip;
+            cam.fieldOfView = FieldOfView;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Color.black;
             reach = float.MaxValue;
@@ -64,6 +68,10 @@ namespace SwarmRogue
             }
 
             Place(1f - Mathf.Exp(-PositionSmooth * dt), 1f - Mathf.Exp(-ReturnSmooth * dt));
+
+            // Widen quickly, settle slowly.
+            bool dashing = GameManager.I != null && GameManager.I.Player.IsDashing;
+            cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, FieldOfView + (dashing ? DashWiden : 0f), 1f - Mathf.Exp(-(dashing ? 20f : 6f) * dt));
         }
 
         void Place(float follow, float backOut)
@@ -86,7 +94,7 @@ namespace SwarmRogue
             if (reach < MinDistance) up = Mathf.Max(up, Mathf.Sqrt(MinDistance * MinDistance - reach * reach));
 
             var pos = center + back * reach + Vector3.up * up;
-            pos.y = Mathf.Max(pos.y, WorldTerrain.Height(pos.x, pos.z) + 0.8f);
+            pos.y = Mathf.Clamp(pos.y, WorldTerrain.Height(pos.x, pos.z) + 0.8f, RoomBuilder.WallHeight - 0.7f); // a jump must not lift it through the ceiling
             transform.position = pos;
             float lookDown = Mathf.Atan2(pos.y - center.y, Mathf.Max(reach, 0.01f)) * Mathf.Rad2Deg;
             transform.rotation = Quaternion.Euler(lookDown, smoothYaw, 0f);

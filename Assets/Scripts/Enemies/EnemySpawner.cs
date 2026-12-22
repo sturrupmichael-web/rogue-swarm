@@ -40,6 +40,8 @@ namespace SwarmRogue
         readonly List<Transform> glows = new List<Transform>();
 
         const float LookInterval = 0.2f;     // how often each enemy checks if it can see the player
+        const float JumpForgiveness = 0.25f; // feet this far below the top of an enemy still clear it
+        const float KnockDecay = 5f;         // how fast knocked enemies stop sliding
         const float MaxPushPerFrame = 0.5f;  // crowd pressure can't shove anyone further than this
 
         // Spatial hash for crowd separation.
@@ -72,9 +74,33 @@ namespace SwarmRogue
             if (dt <= 0f) return;
 
             gm.Room.Flow.Tick(gm.Player.transform.position, dt);
-            PhaseTick(gm, dt);
+            if (!GameManager.EnemiesOff) PhaseTick(gm, dt);
             PulseSpawnPoints();
             MoveSwarm(gm.Player, dt);
+        }
+
+        /// <summary>Debug: takes every enemy off the floor (no kills, no gems). The fight starts over when they come back.</summary>
+        public void EnemiesToggled()
+        {
+            if (Phase == RoomPhase.Clear) return;
+            for (int i = Enemy.All.Count - 1; i >= 0; i--) GameManager.I.EnemyPool.Release(Enemy.All[i]);
+            budgetLeft = RoomBudget;
+            timer = 0f;
+            Phase = RoomPhase.Sealed;
+        }
+
+        /// <summary>Throws every enemy near a point away from it, harder the closer it is.</summary>
+        public void Knockback(Vector3 center, float radius, float speed)
+        {
+            foreach (var e in Enemy.All)
+            {
+                var away = e.transform.position - center;
+                away.y = 0f;
+                float d = away.magnitude;
+                if (d > radius + e.Def.Radius) continue;
+                away = d > 0.01f ? away / d : Vector3.forward;
+                e.Knock = away * (speed * Mathf.Lerp(1f, 0.6f, d / radius));
+            }
         }
 
         void PhaseTick(GameManager gm, float dt)
@@ -129,7 +155,7 @@ namespace SwarmRogue
             {
                 float a = rng.Range(0f, Mathf.PI * 2f), r = SpawnScatter * Mathf.Sqrt(rng.Value);
                 var p = usable[i % points] + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * r;
-                Enemy.Spawn(monster, RoomShape.PushInside(p, monster.Radius), root);
+                Enemy.Spawn(monster, RoomShape.PushInside(p, monster.Radius, true), root);
                 budgetLeft -= monsterCost;
             }
         }
@@ -160,20 +186,26 @@ namespace SwarmRogue
             // 1. Walk to the player: straight when it's in sight, otherwise along the flow field.
             var flow = GameManager.I.Room.Flow;
             float now = Time.time;
+            float knockFade = Mathf.Exp(-KnockDecay * dt);
             for (int i = 0; i < n; i++)
             {
                 var e = all[i];
                 var p = e.transform.position;
                 if (now >= e.NextLook)
                 {
-                    e.SeesPlayer = RoomShape.LineOfSight(p, pp, e.Def.Radius * 0.8f);
+                    e.SeesPlayer = RoomShape.LineOfSight(p, pp, e.Def.Radius * 0.8f, true);
                     e.NextLook = now + LookInterval * (0.75f + 0.5f * (i % 8) / 7f); // spread the checks over frames
                 }
                 var dir = new Vector3(pp.x - p.x, 0f, pp.z - p.z);
                 float d = dir.magnitude;
                 if (!e.SeesPlayer) dir = flow.Direction(p);
                 else if (d > 0.001f) dir /= d;
-                pos[i] = p + dir * e.Def.MoveSpeed * dt;
+                if (e.Knock.sqrMagnitude > 1f)
+                {
+                    pos[i] = p + e.Knock * dt; // sliding: no walking until it stops
+                    e.Knock *= knockFade;
+                }
+                else pos[i] = p + dir * e.Def.MoveSpeed * dt;
             }
 
             // 2. Build the spatial hash.
@@ -219,7 +251,7 @@ namespace SwarmRogue
                 // Make the whole step at once, sliding along walls and pillars.
                 var tr = e.transform;
                 var old = tr.position;
-                p = RoomShape.Move(old, new Vector3(p.x - old.x, 0f, p.z - old.z), e.Def.Radius);
+                p = RoomShape.Move(old, new Vector3(p.x - old.x, 0f, p.z - old.z), e.Def.Radius, true);
                 p.y = WorldTerrain.Height(p.x, p.z) + e.Def.Scale; // feet on the floor
                 tr.position = p;
 
@@ -229,7 +261,8 @@ namespace SwarmRogue
                 e.TickPunch(dt);
 
                 float reach = e.Def.Radius + player.HitRadius;
-                if (toPlayer.sqrMagnitude < reach * reach) player.TakeDamage(e.Def.Damage);
+                bool jumpedOver = player.FeetHeight >= e.Def.Height - JumpForgiveness;
+                if (toPlayer.sqrMagnitude < reach * reach && !jumpedOver) player.TakeDamage(e.Def.Damage);
             }
         }
     }

@@ -49,6 +49,9 @@ namespace SwarmRogue
         /// <summary>Max HP: the dice average rounded down, as in the SRD (2d8+4 = 13).</summary>
         public float Hp => Mathf.Max(1f, Mathf.Floor(HpDice.Average));
 
+        /// <summary>How tall it stands, in units. The player has to jump about this high to clear it.</summary>
+        public float Height => Scale * 2f;
+
         /// <summary>Contact damage per hit: the attack's average (1d6+2 = 5.5).</summary>
         public float Damage => Mathf.Max(0f, DamageDice.Average);
     }

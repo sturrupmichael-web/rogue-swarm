@@ -61,6 +61,7 @@ namespace SwarmRogue.EditorTools
             if (size < RoomShape.MinSize || size > RoomShape.MaxSize) yield return $"is {size:0.0} across";
             if (room.Exits.Count < 2 || room.Exits.Count > 3) yield return $"has {room.Exits.Count} exits";
             if (RoomShape.Pillars.Count == 0) yield return "has no pillars";
+            if (RoomShape.Crack.Count == 0) yield return "has no crack";
 
             float off = 0f;
             foreach (var p in room.Outline) off = Mathf.Max(off, Mathf.Abs(RoomShape.Distance(p.x, p.y)));
@@ -97,7 +98,7 @@ namespace SwarmRogue.EditorTools
                 foreach (var s in sides)
                 {
                     var q = c + s;
-                    if (RoomShape.Distance(q.x * cell, q.y * cell) >= radius && seen.Add(q)) todo.Enqueue(q);
+                    if (RoomShape.WalkDistance(q.x * cell, q.y * cell) >= radius && seen.Add(q)) todo.Enqueue(q);
                 }
             }
             return seen;
@@ -130,6 +131,7 @@ namespace SwarmRogue.EditorTools
             var sb = new StringBuilder();
             foreach (var p in room.Outline) sb.Append(p.ToString("F4"));
             foreach (var p in RoomShape.Pillars) sb.Append(p.Center.ToString("F4")).Append(p.Radius);
+            foreach (var p in RoomShape.Crack) sb.Append(p.Position.ToString("F4"));
             foreach (var p in room.SpawnPoints) sb.Append(p.ToString("F4"));
             foreach (var d in room.Exits) sb.Append(d.OutlineIndex).Append(',');
             return sb.Append(room.Entrance.OutlineIndex).ToString();
