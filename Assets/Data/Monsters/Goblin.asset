@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 04750e4b8bae2ab42b270bf50757c276, type: 3}
+  m_Name: Goblin
+  m_EditorClassIdentifier: Assembly-CSharp::SwarmRogue.MonsterData
+  DisplayName: Goblin
+  ChallengeRating: 1/4
+  ArmorClass: 15
+  HitDice: 2d6
+  SpeedFeet: 30
+  AttackName: Scimitar
+  AttackDamage: 1d6+2
+  MoveSpeed: 3.4
+  Radius: 0.45
+  Scale: 0.8
+  Color: {r: 0.35, g: 0.7, b: 0.25, a: 1}
+  Xp: 1
+  UnlockTime: 0
+  SpawnWeight: 6
+  IsBoss: 0
